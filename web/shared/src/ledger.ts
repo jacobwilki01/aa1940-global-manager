@@ -1,0 +1,150 @@
+// The collect-income step: pure functions over the game document and a draft.
+// Ported from the inline logic of vercel-app/public/admin.html so it can be unit tested.
+import { ADJ, NO, POWERS, TT, UNITS, currentPower, sideOf, turnId, unitCost } from "./rules";
+import type { Answer, EconId, EconTurn, GameDoc, TurnRecord } from "./types";
+
+export interface EconDraft {
+  /** Controls its capital? null = not answered yet. */
+  cap: boolean | null;
+  /** Other spending (repairs etc.), as typed. */
+  spent: string;
+  buy: Record<string, number>;
+  add: string[];
+  drop: string[];
+  flt: string;
+  /** Include territories one sea zone away in the "could have taken" list. */
+  sea: boolean;
+  inc: string;
+  incManual: boolean;
+  adj: string;
+  note: string;
+  ans: Record<string, Answer>;
+}
+
+export interface Draft {
+  key: string;
+  used: number;
+  lim: number;
+  pen: number;
+  /** Which of the power's economies pays the overtime penalty. */
+  penTo: EconId;
+  tried?: boolean;
+  econ: Partial<Record<EconId, EconDraft>>;
+}
+
+export const emptyEconDraft = (): EconDraft => ({
+  cap: null, spent: "", buy: {}, add: [], drop: [], flt: "", sea: false, inc: "", incManual: false, adj: "", note: "", ans: {},
+});
+
+export const newDraft = (doc: GameDoc, used: number, lim: number, pen: number): Draft => {
+  const p = currentPower(doc);
+  return {
+    key: turnId(doc.cur.round, doc.cur.idx), used, lim, pen, penTo: p.econ[0],
+    econ: Object.fromEntries(p.econ.map((e) => [e, emptyEconDraft()])),
+  };
+};
+
+const byValueThenName = (a: string, b: string) => TT[b][0] - TT[a][0] || (a < b ? -1 : 1);
+
+export const ownedAfter = (doc: GameDoc, e: EconId, d: EconDraft) =>
+  Object.keys(TT).filter((t) => (doc.own[t] === e && !d.drop.includes(t)) || d.add.includes(t));
+
+export const terrTotal = (doc: GameDoc, e: EconId, d: EconDraft) => ownedAfter(doc, e, d).reduce((a, t) => a + TT[t][0], 0);
+
+export const buyTotal = (doc: GameDoc, d: EconDraft) => UNITS.reduce((a, [u]) => a + (d.buy[u] || 0) * unitCost(doc.settings, u), 0);
+
+export interface EconTotals { before: number; spent: number; units: number; tt: number; inc: number; no: number; pen: number; adj: number; after: number }
+
+export function econTotals(doc: GameDoc, draft: Draft, e: EconId): EconTotals {
+  const d = draft.econ[e]!;
+  const before = doc.banks[e] ?? 0, units = buyTotal(doc, d), spent = units + (+d.spent || 0), capOK = d.cap !== false, tt = terrTotal(doc, e, d);
+  let no = 0;
+  for (const g of NO[e]) for (const o of g.items) {
+    const a = d.ans[o.id];
+    if (o.kind === "c") no += (+(a ?? 0) || 0) * o.value;
+    else if (a === true) no += o.value;
+  }
+  const inc = capOK ? (d.incManual ? +d.inc || 0 : tt) : 0;
+  no = capOK ? no : 0;
+  const pen = draft.penTo === e ? draft.pen : 0, adj = +d.adj || 0;
+  return { before, spent, units, tt, inc, no, pen, adj, after: before - spent + inc + no - pen + adj };
+}
+
+/** Territories next to this economy's (land, optionally one sea zone) that it doesn't hold and that aren't on its own side. */
+export function candidates(doc: GameDoc, e: EconId, d: EconDraft) {
+  const mine = Object.keys(TT).filter((n) => doc.own[n] === e), side = sideOf(e), out = new Set<string>();
+  for (const t of mine) {
+    for (const n of ADJ.L[t] || []) out.add(n);
+    if (d.sea) for (const n of ADJ.S[t] || []) out.add(n);
+  }
+  return [...out].filter((n) => TT[n] && doc.own[n] !== e && !d.add.includes(n) && (!side || sideOf(doc.own[n]) !== side)).sort(byValueThenName);
+}
+
+export const mine = (doc: GameDoc, e: EconId, d: EconDraft) =>
+  Object.keys(TT).filter((n) => doc.own[n] === e || d.add.includes(n)).sort(byValueThenName);
+
+/** Questions still unanswered: capital control plus every objective not already claimed (skipped if the capital is lost). */
+export function unanswered(doc: GameDoc, draft: Draft) {
+  let n = 0;
+  for (const e of currentPower(doc).econ) {
+    const d = draft.econ[e]!;
+    if (d.cap === null) n++;
+    if (d.cap !== false) for (const g of NO[e]) for (const o of g.items) {
+      if (o.kind === "o" && doc.claimed[o.id]) continue;
+      if (d.ans[o.id] === undefined) n++;
+    }
+  }
+  return n;
+}
+
+/** "Doesn't apply" for a group: no for yes/no questions, 0 for counts. */
+export function groupDoesNotApply(d: EconDraft, e: EconId, groupIndex: number) {
+  for (const o of NO[e][groupIndex].items) d.ans[o.id] = o.kind === "c" ? 0 : false;
+}
+
+/**
+ * Apply a finished draft: returns the next document (banks, ownership, claims updated, clock moved to the
+ * next power) and the turn record. Does not mutate its inputs.
+ */
+export function applyTurn(docIn: GameDoc, draft: Draft, penaltyOff: boolean, now = Date.now()): { doc: GameDoc; id: string; record: TurnRecord } {
+  const doc = structuredClone(docIn);
+  const p = currentPower(doc);
+  const record: TurnRecord = {
+    round: doc.cur.round, idx: doc.cur.idx, power: p.id, used: draft.used, limit: draft.lim, penalty: draft.pen,
+    penaltyOff, savedAt: now, econ: {}, onceClaimed: [],
+  };
+  for (const e of p.econ) {
+    const d = draft.econ[e]!, t = econTotals(doc, draft, e);
+    const ownBefore: EconTurn["ownBefore"] = {};
+    for (const n of [...d.add, ...d.drop]) ownBefore[n] = doc.own[n];
+    for (const n of d.drop) if (doc.own[n] === e) doc.own[n] = "?";
+    for (const n of d.add) doc.own[n] = e;
+    record.econ[e] = {
+      before: t.before, spent: t.spent, units: t.units, buy: Object.fromEntries(Object.entries(d.buy).filter(([, v]) => v > 0)),
+      income: t.inc, terrIncome: t.tt, captured: d.add, lost: d.drop, ownBefore, objectives: t.no, penalty: t.pen, adj: t.adj,
+      after: t.after, note: d.note, capital: d.cap, answers: d.ans,
+    };
+    doc.banks[e] = t.after;
+    if (d.cap !== false) doc.income[e] = t.inc;
+    for (const g of NO[e]) for (const o of g.items) if (o.kind === "o" && d.ans[o.id] === true) { doc.claimed[o.id] = true; record.onceClaimed.push(o.id); }
+  }
+  const id = turnId(doc.cur.round, doc.cur.idx);
+  let idx = doc.cur.idx + 1, round = doc.cur.round;
+  if (idx >= POWERS.length) { idx = 0; round++; }
+  doc.cur = { ...doc.cur, round, idx, status: "idle", acc: 0, startedAt: 0, toBonus: 0, penOff: false };
+  return { doc, id, record };
+}
+
+export const lastTurnId = (turns: Record<string, TurnRecord>) => Object.keys(turns).sort().pop();
+
+/** Reverse a saved turn: restore banks, ownership and one-time claims, and put the clock back on that power. */
+export function undoTurn(docIn: GameDoc, t: TurnRecord): GameDoc {
+  const doc = structuredClone(docIn);
+  for (const [e, v] of Object.entries(t.econ) as [EconId, EconTurn][]) {
+    doc.banks[e] = v.before;
+    for (const [n, o] of Object.entries(v.ownBefore || {})) doc.own[n] = o;
+  }
+  for (const k of t.onceClaimed || []) delete doc.claimed[k];
+  doc.cur = { ...doc.cur, round: t.round, idx: t.idx, status: "idle", acc: 0, startedAt: 0, toBonus: 0, penOff: false };
+  return doc;
+}

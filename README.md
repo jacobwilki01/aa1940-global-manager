@@ -1,0 +1,123 @@
+# Global 1940 turn clock and IPC ledger: .NET 10 + React
+
+A rewrite of `../vercel-app/`: a **.NET 10 REST API** and two **TypeScript/React** frontends, shipped as one Docker image.
+
+- **Admin panel** (`/admin/`): turn clock with limits, grace, timeouts, dice pauses and IPC penalties; the collect-income step (purchases, territories, capital, every national objective); undo; ledger; settings. Password protected.
+- **Player panel** (`/`): live clock, treasuries, territories, history and the purchase planner. Read-only, open to anyone with the link.
+
+Same game rules and data as the Vercel app (Global 1940 Second Edition only). It reads games the Vercel app saved to Upstash, so you can point it at the same database.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `server/Aa40.Api/` | ASP.NET Core minimal API. Serves `/api/*` and the two built frontends from `wwwroot/`. |
+| `server/Aa40.Api/Storage/` | `UpstashGameStore` (Upstash Redis over REST, Lua scripts for atomic writes), `FileGameStore` (JSON files, for local use), `CachingGameStore` (1-second read cache). |
+| `server/Aa40.Api.Tests/` | xUnit: API end to end, plus every storage test run against both stores. A fake Upstash runs the real Lua scripts in MoonSharp. |
+| `web/shared/` | `@aa40/shared`: types, game data, clock/penalty rules, ledger logic (pure functions), API client, shared React components and CSS. |
+| `web/admin/`, `web/player/` | The two Vite + React apps. |
+| `web/e2e/` | Starts the real API and drives both apps (jsdom + Testing Library). |
+| `web/scripts/gen-data.cjs` | Regenerates `web/shared/src/data/` from `../vercel-app/public/shared.js`. |
+| `Dockerfile` | Builds the frontends and the API into one image (`aspnet:10.0-noble-chiseled`). |
+| `render.yaml` | Render blueprint (the fallback host). |
+
+## REST API
+
+Reads are public. Writes need the header `X-Admin-Key: <ADMIN_PASSWORD>`.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/health` | `{ok, storage}`: check a deployment is using `upstash` |
+| `GET /api/auth` | 200 if the admin key is right, 401 if not, 429 after 10 wrong tries in 10 minutes |
+| `GET /api/games` | list of `{id, name, createdAt}`, newest first |
+| `GET /api/games/{id}` | `{id, rev, doc, turns}`; `ETag: "rev"`; send `If-None-Match` to get 304 when nothing changed |
+| `POST /api/games` | create from `{doc}`; returns `{id, rev}` (201) |
+| `PUT /api/games/{id}` | replace the document: `{doc}` + `If-Match: "rev"` |
+| `DELETE /api/games/{id}` | delete the game and its turns |
+| `PUT /api/games/{id}/turns/{turnId}` | save a turn record and the document in one atomic write: `{turn, doc}` + `If-Match` |
+| `POST /api/games/{id}/undo` | remove the last turn and save the restored document atomically: `{turnId, doc}` + `If-Match` |
+
+Every write bumps `rev`. A write based on an old `rev` gets **412**, so two admin devices can't silently overwrite each other (the Vercel app let the last write win). A write without `If-Match` gets 428. The document shape is in `web/shared/src/types.ts`; the server checks only `name`, `cur.round`, `cur.idx`, `banks`, `settings` and a 400 KB size limit.
+
+Configuration (environment variables):
+
+| Variable | Meaning |
+|---|---|
+| `ADMIN_PASSWORD` | required for any write |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Upstash REST URL and token (set by Vercel's Upstash integration). `UPSTASH_REDIS_REST_URL` / `_TOKEN` also work. Without them, games are saved as files in `DATA_DIR`. |
+| `DATA_DIR` | folder for file storage (default `./data`; the image uses `/tmp/aa40-data`, wiped on restart) |
+| `PORT` | port to listen on (the image defaults to 8080) |
+| `ALLOWED_ORIGINS` | comma-separated origins, only if the frontends are hosted on a different domain from the API |
+
+## Run it locally
+
+You need the **.NET 10 SDK** (`global.json` accepts 10 or newer, but the app runs on the .NET 10 runtime) and **Node 20+**.
+
+```sh
+# 1. API on http://localhost:5080, admin password "dev", games saved in server/Aa40.Api/data/
+cd server/Aa40.Api && dotnet run
+
+# 2. In another terminal: the frontends (they proxy /api to port 5080)
+cd web && npm install
+npm run dev:admin     # http://localhost:5173/admin/
+npm run dev:player    # http://localhost:5174/
+```
+
+To try the production image: `docker build -t aa40 . && docker run -p 8080:8080 -e ADMIN_PASSWORD=dev aa40`, then open http://localhost:8080/admin/.
+
+## Tests
+
+```sh
+cd server && dotnet test     # 20 tests: API, both stores, Lua scripts, cache, lockout
+cd web && npm run typecheck && npm test   # 12 tests: ledger maths + end to end against the real API
+```
+
+The end-to-end test runs `dotnet run`. Set `DOTNET=/path/to/dotnet` if `dotnet` on your PATH isn't .NET 10.
+
+## Deploy
+
+All the options below are free. They use the same Docker image, with **Upstash Redis** for storage: these hosts wipe their disks, and Upstash's free plan (500K commands a month) is far more than a game night uses. With the 1-second cache, a 5-hour game with a full table polling is roughly 20K commands at most.
+
+### Option A (recommended): Vercel, container runtime
+
+Vercel has no native .NET runtime, but it runs Docker images as functions. This is in **beta**, and available on the free Hobby plan. It keeps everything in the Vercel project you'd already planned, including the Upstash database.
+
+1. **Push to GitHub.** Put this project in a GitHub repository (the whole `aa40-project` folder is fine).
+2. **Import.** In Vercel: **Add New → Project**, import the repository, and set **Root Directory** to `dotnet-app`. Vercel sees the `Dockerfile` and picks the **Container** preset. If it picks something else, choose Container by hand, or run `vercel project update --framework container --yes` from `dotnet-app/`.
+3. **Storage.** Open the project's **Storage** tab → **Create / Connect Database** → **Upstash for Redis**, and connect it. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. If you already made a database for the old Vercel app, connect that one instead: its games show up here.
+4. **Environment variables** (**Settings → Environment Variables**):
+   - `ADMIN_PASSWORD`: a password of your choice.
+   - `PORT` = `8080`. Vercel sends traffic to port 80 unless `PORT` is set, and the image runs as a non-root user that can't use port 80.
+5. **Deploy**, or redeploy so the variables take effect.
+6. **Check** `https://<project>.vercel.app/api/health`. It should say `"storage":"upstash"`.
+7. **Use it:** run the game from `https://<project>.vercel.app/admin/` and share `https://<project>.vercel.app/` with the players (`/?game=<id>` opens a particular game).
+
+Limits to know about: Vercel scales the container to zero after 5 minutes without traffic, so the first page load after a break is slower; the players' 3-second polling keeps it awake during a game. Hobby projects are paused if they go over the free usage, which this app won't come close to. Because it's a beta, behaviour may change: if it gives you trouble, use option B with the same image.
+
+From the command line instead of the dashboard: `npm i -g vercel`, then `cd dotnet-app`, `vercel link`, `vercel env add ADMIN_PASSWORD`, `vercel env add PORT`, `vercel deploy --prod`. The Upstash database still has to be connected in the dashboard.
+
+### Option B (fallback): Render free web service + Upstash
+
+Render runs the same Dockerfile and has a stable free tier. Free services sleep after 15 minutes without traffic and take about a minute to wake, so **open the site about a minute before the game starts**. You get 750 free hours a month.
+
+1. **Database:** create a free Redis database at console.upstash.com, and copy its **REST URL** and **REST token** (from the REST API section).
+2. **Blueprint:** in Render, **New → Blueprint**, then pick the repository. It reads `dotnet-app/render.yaml`. If `dotnet-app` is the repository root, delete the `rootDir` line first.
+3. **Environment variables:** fill in `ADMIN_PASSWORD`, `KV_REST_API_URL` (the REST URL) and `KV_REST_API_TOKEN`. Render sets `PORT` itself.
+4. **Deploy.** Then check `https://<service>.onrender.com/api/health`.
+
+### Not recommended
+
+- **Azure App Service F1:** runs .NET natively, with no Docker needed. But the free tier allows only 60 CPU minutes a day, and several devices polling for a whole evening can use that up mid-game.
+- **Splitting the hosts** (frontends on Vercel static hosting, API on Render): it works (build the frontends with `VITE_API_BASE=https://<api-host>` and set `ALLOWED_ORIGINS` on the API), but it means two deployments and CORS for no gain.
+
+## Changes from the Vercel app
+
+- **Safe concurrent edits.** Revisions with ETags: a stale admin tab gets told the game changed, instead of overwriting it.
+- **Atomic turns.** A turn and the document now save in one write. The old app made two separate requests, so a failure between them left the ledger out of step.
+- **Cheaper polling.** Viewers get 304 when nothing changed, and the 1-second server cache stops a full table from multiplying Redis reads.
+- **Server-side checks.** Turn ids must match their records, and only the last turn can be undone.
+- **Lockout.** Repeated wrong admin passwords are locked out for 10 minutes.
+- **Saved draft.** The collect-income draft is kept in the browser, so a reload mid-turn doesn't lose it.
+- **Clearer undo button.** It names the turn it will undo, and waits for saves still in progress.
+- **Game deletion.** Settings now has a delete button with a confirmation step.
+- **Fixes:** the saved `income` value now records the territory income actually used (the old app stored 0 unless you typed a number by hand). `/admin.html` redirects to `/admin/`.

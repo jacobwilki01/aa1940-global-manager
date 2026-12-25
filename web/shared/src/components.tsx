@@ -1,0 +1,108 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ECON, ECON_IDS, fmt } from "./rules";
+import type { EconId, TurnRecord } from "./types";
+
+/** Re-render on an interval (for the running clock). */
+export function useNow(ms = 250) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  return now;
+}
+
+/** Run fn now and every ms while the component is mounted; fn sees the latest props via a ref. */
+export function usePoll(fn: () => void | Promise<void>, ms: number, deps: unknown[]) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    let stop = false, timer: ReturnType<typeof setTimeout>;
+    const loop = async () => { try { await ref.current(); } finally { if (!stop) timer = setTimeout(loop, ms); } };
+    loop();
+    return () => { stop = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+function useWidth<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(600);
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width || 600));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
+/** Income per round (territories + objectives − penalties) for every economy. */
+export function IncomeChart({ turns, highlight, height = 260 }: { turns: Record<string, TurnRecord>; highlight?: EconId; height?: number }) {
+  const [ref, W] = useWidth<SVGSVGElement>();
+  const H = height, m = { l: 34, r: 10, t: 10, b: 26 };
+  const series: Partial<Record<EconId, [number, number][]>> = {};
+  let maxR = 1, maxV = 10;
+  for (const t of Object.values(turns)) for (const [e, v] of Object.entries(t.econ) as [EconId, NonNullable<TurnRecord["econ"][EconId]>][]) {
+    if (!ECON[e]) continue;
+    const y = v.income + v.objectives - v.penalty;
+    (series[e] ??= []).push([t.round, y]);
+    maxR = Math.max(maxR, t.round); maxV = Math.max(maxV, y);
+  }
+  const x = (r: number) => m.l + (maxR === 1 ? (W - m.l - m.r) / 2 : ((r - 1) / (maxR - 1)) * (W - m.l - m.r));
+  const y = (v: number) => H - m.b - (v / maxV) * (H - m.t - m.b);
+  const step = Math.max(10, Math.ceil(maxV / 4 / 10) * 10);
+  const grid: number[] = []; for (let v = 0; v <= maxV; v += step) grid.push(v);
+  const rounds = Array.from({ length: maxR }, (_, i) => i + 1);
+  const keys = ECON_IDS.filter((e) => series[e]);
+  return (
+    <>
+      <svg ref={ref} className="chart" style={{ height: H }} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Income per round by economy">
+        {grid.map((v) => (
+          <g key={v}>
+            <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".12" />
+            <text x={m.l - 6} y={y(v) + 4} fontSize="11" textAnchor="end" fill="currentColor" opacity=".6">{v}</text>
+          </g>
+        ))}
+        {rounds.map((r) => <text key={r} x={x(r)} y={H - 8} fontSize="11" textAnchor="middle" fill="currentColor" opacity=".6">R{r}</text>)}
+        {keys.map((e) => {
+          const pts = series[e]!.sort((a, b) => a[0] - b[0]);
+          return (
+            <g key={e}>
+              <polyline fill="none" stroke={ECON[e].color} strokeWidth={highlight ? (e === highlight ? 4 : 2) : 2.5} points={pts.map(([r, v]) => `${x(r)},${y(v)}`).join(" ")} />
+              {pts.map(([r, v]) => <circle key={r} cx={x(r)} cy={y(v)} r={3.5} fill={ECON[e].color} />)}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="legend">{keys.map((e) => <span key={e} style={{ ["--c" as string]: ECON[e].color }}>{ECON[e].name}</span>)}</div>
+    </>
+  );
+}
+
+/** Turn history for one economy. The admin ledger adds time and note columns. */
+export function HistoryTable({ turns, econ, detailed = false }: { turns: Record<string, TurnRecord>; econ: EconId; detailed?: boolean }) {
+  const rows = Object.entries(turns).sort(([a], [b]) => (a < b ? -1 : 1)).filter(([, t]) => t.econ?.[econ]).map(([id, t]) => ({ id, t, r: t.econ[econ]! }));
+  if (!rows.length) return <p className="note">No saved turns for this economy yet.</p>;
+  return (
+    <div className="scroll">
+      <table>
+        <thead><tr><th>Round</th><th>Bank before</th><th>Spent</th><th>Bought</th><th>Income</th><th>Territories</th><th>Objectives</th><th>Penalty</th><th>Other</th><th>Bank after</th>{detailed && <><th>Time</th><th>Note</th></>}</tr></thead>
+        <tbody>
+          {rows.map(({ id, t, r }) => (
+            <tr key={id}>
+              <td>{t.round}{r.capital === false ? " (no capital)" : ""}</td>
+              <td>{r.before}</td>
+              <td>{r.spent}</td>
+              <td className="wrapc">{Object.entries(r.buy || {}).map(([u, n]) => `${n} ${u}`).join(", ")}</td>
+              <td>{r.income}</td>
+              <td className="wrapc">{[...(r.captured || []).map((x) => "+" + x), ...(r.lost || []).map((x) => "−" + x)].join(", ")}</td>
+              <td>{r.objectives}</td>
+              <td className={r.penalty ? "neg" : ""}>{r.penalty ? "−" + r.penalty : 0}{t.penaltyOff ? " (waived)" : ""}</td>
+              <td>{r.adj}</td>
+              <td><b>{r.after}</b></td>
+              {detailed && <><td>{fmt(t.used)} / {fmt(t.limit)}</td><td style={{ textAlign: "left" }}>{r.note || ""}</td></>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

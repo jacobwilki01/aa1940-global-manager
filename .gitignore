@@ -1,0 +1,9 @@
+node_modules/
+dist/
+bin/
+obj/
+server/Aa40.Api/data/
+*.user
+.vs/
+.vercel
+.env*

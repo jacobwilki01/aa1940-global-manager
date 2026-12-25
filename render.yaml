@@ -1,0 +1,19 @@
+# Render Blueprint (fallback host). In Render: New > Blueprint, pick the repository.
+# If this folder isn't the repository root, keep rootDir pointing at it.
+services:
+  - type: web
+    name: aa40-turn-clock
+    runtime: docker
+    plan: free
+    rootDir: dotnet-app
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: KV_REST_API_URL
+        sync: false
+      - key: KV_REST_API_TOKEN
+        sync: false
