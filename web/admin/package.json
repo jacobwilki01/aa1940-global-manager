@@ -8,7 +8,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@aa40/shared": "*",
-    "pdfjs-dist": "^6.5.438"
+    "@aa40/shared": "*"
   }
 }

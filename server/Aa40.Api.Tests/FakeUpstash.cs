@@ -15,7 +15,6 @@ public sealed class FakeUpstash : HttpMessageHandler
     public const string Token = "test-token";
     public readonly Dictionary<string, string> Strings = [];
     public readonly Dictionary<string, OrderedDictionary<string, string>> Hashes = [];
-    public readonly Dictionary<string, long> Expiries = [];
     public int Requests;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -37,13 +36,6 @@ public sealed class FakeUpstash : HttpMessageHandler
         {
             case "GET": return Strings.GetValueOrDefault(a[1]);
             case "SET": Strings[a[1]] = a[2]; return "OK";
-            case "INCR":
-            {
-                var n = long.Parse(Strings.GetValueOrDefault(a[1]) ?? "0") + 1;
-                Strings[a[1]] = n.ToString();
-                return n;
-            }
-            case "EXPIRE": Expiries[a[1]] = long.Parse(a[2]); return Strings.ContainsKey(a[1]) || Hashes.ContainsKey(a[1]) ? 1L : 0L;
             case "EXISTS": return (long)a.Skip(1).Count(k => Strings.ContainsKey(k) || Hashes.ContainsKey(k));
             case "DEL": return (long)a.Skip(1).Count(k => Strings.Remove(k) | Hashes.Remove(k));
             case "HSET":

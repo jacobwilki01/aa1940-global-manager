@@ -87,7 +87,8 @@ export default function App() {
       <header><div className="wrap">
         <div>
           <h1>Turn clock &amp; IPC ledger <small style={{ fontSize: ".55em", opacity: .8 }}>admin</small></h1>
-          <a href={playerUrl}>Player view</a>
+          <a href={playerUrl}>Player view</a>{" · "}
+          <a href={"/display" + (gid ? "?game=" + encodeURIComponent(gid) : "")} target="_blank" rel="noreferrer">Table display</a>
           <div className="sync" role="status">{api ? game.sync || "Players can follow along at " + playerUrl : "Signed out."}</div>
         </div>
         {api && (
@@ -112,7 +113,7 @@ export default function App() {
           <Clock state={s} game={game} onEnd={() => setCollectOpen(true)} draft={draft} setDraft={setDraft} />
         )}
         {s && tab === "ledger" && <Ledger turns={s.turns} />}
-        {s && tab === "set" && <SettingsView state={s} mutate={game.mutate} onDelete={deleteGame} api={api!} />}
+        {s && tab === "set" && <SettingsView state={s} mutate={game.mutate} onDelete={deleteGame} />}
       </main>
 
       {s && collectOpen && (

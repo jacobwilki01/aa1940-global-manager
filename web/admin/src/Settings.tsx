@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { ECON, ECON_IDS, POWERS, UNITS, unitCost, type AdminApi, type GameDoc, type GameState, type Settings } from "@aa40/shared";
-import { RulebookCard } from "./Rulebook";
+import { ECON, ECON_IDS, POWERS, UNITS, unitCost, type GameDoc, type GameState, type Settings } from "@aa40/shared";
 
 type Mutate = (fn: (doc: GameDoc) => void, delayMs?: number) => void;
 
@@ -15,7 +14,7 @@ function Row({ label, sub, min, max, step, value, onChange }: { label: string; s
 }
 
 /** Settings save to the current game as they change (debounced). */
-export function SettingsView({ state, mutate, onDelete, api }: { state: GameState; mutate: Mutate; onDelete: () => void; api: AdminApi }) {
+export function SettingsView({ state, mutate, onDelete }: { state: GameState; mutate: Mutate; onDelete: () => void }) {
   const s = state.doc.settings;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = (fn: (s: Settings) => void) => mutate((d) => fn(d.settings), 500);
@@ -53,7 +52,6 @@ export function SettingsView({ state, mutate, onDelete, api }: { state: GameStat
         </div>
       </div>
       <p className="note">Settings save to the current game as you change them.</p>
-      <div style={{ marginBottom: 16 }}><RulebookCard api={api} /></div>
       <div className="card danger" style={{ marginBottom: 24 }}><h3>Delete this game</h3>
         <p className="note">Removes “{state.doc.name}” and all its saved turns for everyone. This can't be undone.</p>
         {confirmDelete

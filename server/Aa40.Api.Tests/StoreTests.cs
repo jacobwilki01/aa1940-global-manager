@@ -123,32 +123,4 @@ public sealed class StoreTests : IDisposable
         await s.GetAsync("g1", default);
         Assert.Equal(n + 1, fake.Requests);
     }
-
-    [Theory, MemberData(nameof(Kinds))]
-    public async Task Key_values_and_counters(string kind)
-    {
-        var (s, fake) = Make(kind);
-        var kv = (IKeyValueStore)s;
-        Assert.Null(await kv.GetAsync("rules:book", default));
-        await kv.SetAsync("rules:book", "{\"title\":\"x\"}", default);
-        Assert.Equal("{\"title\":\"x\"}", await kv.GetAsync("rules:book", default));
-        Assert.Empty(await s.ListAsync(default)); // not mistaken for a game
-        await kv.DeleteAsync("rules:book", default);
-        Assert.Null(await kv.GetAsync("rules:book", default));
-
-        Assert.Equal(1, await kv.IncrementAsync("n", TimeSpan.FromHours(1), default));
-        Assert.Equal(2, await kv.IncrementAsync("n", TimeSpan.FromHours(1), default));
-        if (fake != null) Assert.Equal(3600, fake.Expiries["n"]);
-    }
-
-    [Fact]
-    public async Task File_counters_expire()
-    {
-        var clock = new FakeTimeProvider();
-        IKeyValueStore kv = new FileGameStore(_dir, clock);
-        await kv.IncrementAsync("n", TimeSpan.FromMinutes(1), default);
-        Assert.Equal(2, await kv.IncrementAsync("n", TimeSpan.FromMinutes(1), default));
-        clock.Advance(TimeSpan.FromMinutes(2));
-        Assert.Equal(1, await kv.IncrementAsync("n", TimeSpan.FromMinutes(1), default));
-    }
 }

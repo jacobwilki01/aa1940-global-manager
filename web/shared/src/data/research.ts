@@ -2,7 +2,7 @@
 // (github.com/triplea-maps/world_war_ii_global, map/games/ww2global40_2nd_edition.xml).
 // Regenerate convoy zones with tools/data/parse_convoy.py.
 // Only names, prices and zone lists are encoded here: what each technology does, and how convoy damage is
-// rolled, are left to the rulebook (ask the rules assistant).
+// rolled, are left to the rulebook.
 
 export type TechId =
   | "artillery" | "rockets" | "paratroopers" | "factories" | "warBonds" | "mech"

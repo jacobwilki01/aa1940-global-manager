@@ -3,7 +3,9 @@
 A rewrite of `../vercel-app/`: a **.NET 10 REST API** and two **TypeScript/React** frontends, shipped as one Docker image.
 
 - **Admin panel** (`/admin/`): turn clock with limits, grace, timeouts, dice pauses and IPC penalties; the collect-income step (purchases, territories, capital, every national objective); undo; ledger; settings. Password protected.
-- **Player panel** (`/`): live clock, treasuries, territories, history, the purchase planner, everyone's breakthroughs and a **rules assistant** (ask Claude about the rulebook). Read-only, open to anyone with the link.
+- **Player panel** (`/`): live clock, treasuries, territories, history, the purchase planner, and everyone's breakthroughs. Read-only, open to anyone with the link.
+- **Table display** (`/display`, or `/display?game=<id>`): a full-screen clock for an external monitor or TV. It shows the power playing in its colour, a large countdown, dice pauses, grace and penalties, breakthroughs, who is next, and the round's turn order. The timer turns amber in the last minute and red when over time, and the background pulses once penalties start. Move the mouse to show the Full screen button; the cursor hides after 3 seconds, and the page asks the browser to keep the screen awake. Linked from both panels' headers.
+- **Reset timer** (admin Clock tab): puts the current turn back to its full limit, stopped, after a second click to confirm. A timeout taken that turn is given back.
 - **Breakthroughs:** the admin records each research breakthrough on the Clock tab. It's reminded on the clock face and in the collect-income step on that power's turns, listed for players, and Improved Shipyards prices are used in that power's purchases and planner.
 - **Convoys:** the collect-income step records convoy disruption (sea zone, who loses, IPCs). An enemy's loss comes off its bank when the turn is saved, and undo puts it back. Each power is reminded of the zones it disrupted last turn and of the losses it took since. Losses are listed in the ledger and history. The app doesn't work out the amount: you enter it from the rulebook.
 
@@ -38,10 +40,6 @@ Reads are public. Writes need the header `X-Admin-Key: <ADMIN_PASSWORD>`.
 | `DELETE /api/games/{id}` | delete the game and its turns |
 | `PUT /api/games/{id}/turns/{turnId}` | save a turn record and the document in one atomic write: `{turn, doc}` + `If-Match` |
 | `POST /api/games/{id}/undo` | remove the last turn and save the restored document atomically: `{turnId, doc}` + `If-Match` |
-| `GET /api/rules` | rules assistant status: `{ready, configured, book, perHour, perDay, maxQuestion}` |
-| `PUT /api/rules` | admin: upload the rulebook text `{title, pages: [{number, text}]}` (up to 4 MB) |
-| `DELETE /api/rules` | admin: remove the rulebook |
-| `POST /api/rules/ask` | public: `{question}` → `{answered, segments: [{text, citations: [{page, quote}]}]}`; 429 over the limits |
 
 Every write bumps `rev`. A write based on an old `rev` gets **412**, so two admin devices can't silently overwrite each other (the Vercel app let the last write win). A write without `If-Match` gets 428. The document shape is in `web/shared/src/types.ts`; the server checks only `name`, `cur.round`, `cur.idx`, `banks`, `settings` and a 400 KB size limit.
 
@@ -54,28 +52,6 @@ Configuration (environment variables):
 | `DATA_DIR` | folder for file storage (default `./data`; the image uses `/tmp/aa40-data`, wiped on restart) |
 | `PORT` | port to listen on (the image defaults to 8080) |
 | `ALLOWED_ORIGINS` | comma-separated origins, only if the frontends are hosted on a different domain from the API |
-| `ANTHROPIC_API_KEY` | turns on the rules assistant (a Claude Console API key; see below). Without it the assistant is off and everything else works. |
-| `RULES_MODEL` | Claude model for the rules assistant (default `claude-opus-5-6`) |
-| `RULES_PER_IP_PER_HOUR` | questions per device per hour (default 20) |
-| `RULES_PER_DAY` | questions per day for everyone together (default 200): the cap on what the assistant can cost |
-
-## Rules assistant
-
-Anyone with the player link can ask a question on the **Rules & tech** tab. Each question goes through two Claude calls on the server:
-
-1. **Topic check.** Claude sees only the question and decides whether it asks what the Global 1940 Second Edition rulebook says. Strategy ("what should Germany buy?"), other editions, house rules, general chat, and attempts to change the instructions are turned away here. A refused, cut-off or unreadable check counts as a no. The rulebook is never sent for these.
-2. **Answer.** Claude answers from the rulebook text alone, with citations shown as page numbers and quoted passages. If the rulebook doesn't settle a question, it says so instead of guessing.
-
-There's also a 500-character question limit, plus per-device and daily limits counted in Redis before Claude is called. Both calls opt in to Anthropic's server-side fallback (beta `server-side-fallback-2026-07-01`), so a safety-classifier false positive is retried on the recommended fallback model instead of failing. Claude Opus 5.6 requires your Console organization to have 30-day data retention, which is the default.
-
-**Setting it up:**
-
-1. **API key.** The server calls the Claude API, which is billed to a Claude Console account (platform.claude.com). That account is separate from a claude.ai chat subscription: a claude.ai login can't be used by a server. Sign in to the Console with your Claude account, add credits under Billing, and create an API key.
-2. **Give it to the server.** Vercel: **Settings → Environment Variables → `ANTHROPIC_API_KEY`**, then redeploy. Render: add the same variable. Never commit the key. `/api/health` shows `"rulesAssistant":true` once it's picked up.
-3. **Load the rulebook.** Admin panel → **Settings → Rules assistant** → choose your own copy of the Global 1940 Second Edition rulebook. Use a PDF with a text layer, or a `.txt` file where form feeds mark the pages. The browser extracts the text page by page, so only a few hundred KB is uploaded (Vercel limits requests to 4.5 MB). Scanned PDFs without text can't be read.
-4. **Local runs** use the same variable: `ANTHROPIC_API_KEY=... dotnet run --project server/Aa40.Api`. For other Claude tooling on your own machine, `ant auth login` signs you in without a key (ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart), but this server reads only `ANTHROPIC_API_KEY`.
-
-**Cost** (rough, at Opus 5.6 list prices of $4 / $20 per million input / output tokens). The rulebook is cached for an hour, so the first question in an hour pays to write it to the cache: about $0.40 for a 50K-token rulebook. Each later question in that hour costs a few cents: the cache read, the answer and the small topic check. Turned-away questions cost a fraction of a cent. The daily cap (`RULES_PER_DAY`) bounds the worst case. `RULES_MODEL=claude-sonnet-5-6` costs about half as much. Check the server log's per-answer token counts against your Console usage page.
 
 ## Run it locally
 
@@ -96,8 +72,8 @@ To try the production image: `docker build -t aa40 . && docker run -p 8080:8080 
 ## Tests
 
 ```sh
-cd server && dotnet test     # 32 tests: API, both stores, Lua scripts, cache, lockout, rules endpoints and limits, the Claude calls (against a stub)
-cd web && npm run typecheck && npm test   # 25 tests: ledger, convoy and breakthrough maths + end to end against the real API (with a stand-in for Claude)
+cd server && dotnet test     # 20 tests: API, both stores, Lua scripts, cache, lockout
+cd web && npm run typecheck && npm test   # 24 tests: ledger, convoy and breakthrough maths + end to end against the real API (admin, player, table display)
 ```
 
 The end-to-end test runs `dotnet run`. Set `DOTNET=/path/to/dotnet` if `dotnet` on your PATH isn't .NET 10.
@@ -116,7 +92,6 @@ Vercel has no native .NET runtime, but it runs Docker images as functions. This 
 4. **Environment variables** (**Settings → Environment Variables**):
    - `ADMIN_PASSWORD`: a password of your choice.
    - `PORT` = `8080`. Vercel sends traffic to port 80 unless `PORT` is set, and the image runs as a non-root user that can't use port 80.
-   - `ANTHROPIC_API_KEY` (optional): turns on the rules assistant. See [Rules assistant](#rules-assistant).
 5. **Deploy**, or redeploy so the variables take effect.
 6. **Check** `https://<project>.vercel.app/api/health`. It should say `"storage":"upstash"`.
 7. **Use it:** run the game from `https://<project>.vercel.app/admin/` and share `https://<project>.vercel.app/` with the players (`/?game=<id>` opens a particular game).
@@ -131,7 +106,7 @@ Render runs the same Dockerfile and has a stable free tier. Free services sleep 
 
 1. **Database:** create a free Redis database at console.upstash.com, and copy its **REST URL** and **REST token** (from the REST API section).
 2. **Blueprint:** in Render, **New → Blueprint**, then pick the repository. It reads `dotnet-app/render.yaml`. If `dotnet-app` is the repository root, delete the `rootDir` line first.
-3. **Environment variables:** fill in `ADMIN_PASSWORD`, `KV_REST_API_URL` (the REST URL) and `KV_REST_API_TOKEN`, plus `ANTHROPIC_API_KEY` for the rules assistant (optional). Render sets `PORT` itself.
+3. **Environment variables:** fill in `ADMIN_PASSWORD`, `KV_REST_API_URL` (the REST URL) and `KV_REST_API_TOKEN`. Render sets `PORT` itself.
 4. **Deploy.** Then check `https://<service>.onrender.com/api/health`.
 
 ### Not recommended

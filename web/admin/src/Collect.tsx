@@ -196,7 +196,7 @@ function Convoys({ doc, draft, setConvoys }: { doc: GameDoc; draft: Draft; setCo
   return (
     <div className="econ">
       <h3><span>Convoy disruption</span><span className="note">{rows.length ? `${rows.length} recorded` : "none"}</span></h3>
-      <p className="note">Record each convoy zone where IPCs were lost, and how many (work out the amount from the rulebook; ask the rules assistant on the player view if unsure).
+      <p className="note">Record each convoy zone where IPCs were lost, and how many (work out the amount from the rulebook).
         Enemies lose it from their bank when you save; a loss for {p.name} itself comes off its total above.</p>
       <datalist id="convoy-zones">{zones.map((z) => <option key={z} value={z}>SZ {z}: {CONVOY_ZONES[z].join(", ")}</option>)}</datalist>
       {rows.map((c, i) => {

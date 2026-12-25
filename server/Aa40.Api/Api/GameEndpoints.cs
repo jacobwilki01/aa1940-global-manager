@@ -39,7 +39,7 @@ public static partial class GameEndpoints
     public static void MapGameApi(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/health", (IGameStore s, Rules.IRulesAssistant ai) => Results.Ok(new { ok = true, storage = s.Kind, rulesAssistant = ai.Configured }));
+        api.MapGet("/health", (IGameStore s) => Results.Ok(new { ok = true, storage = s.Kind }));
         api.MapGet("/auth", () => Results.Ok(new { ok = true })).AddEndpointFilter(AdminAuth.Filter);
         api.MapGet("/games", async (IGameStore s, CancellationToken ct) => Results.Ok(await s.ListAsync(ct)));
         api.MapGet("/games/{id}", GetGame);

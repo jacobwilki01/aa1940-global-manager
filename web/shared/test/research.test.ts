@@ -3,7 +3,6 @@ import {
   CONVOY_ZONES, DEFAULT_SETTINGS, POWERS, TECH, TECH_CHARTS, TT, applyTurn, convoyProblems, convoyZoneValue, econTotals, freshGame,
   groupDoesNotApply, newDraft, normalize, priceFor, recentConvoys, undoTurn, type Draft, type GameDoc, type TurnRecord,
 } from "../src";
-import { splitTextPages } from "../../admin/src/rulebookText";
 
 const game = () => freshGame("Test", DEFAULT_SETTINGS);
 
@@ -104,20 +103,5 @@ describe("convoy disruption", () => {
       againstMe: [{ zone: "109", victim: "UKE", ipc: 3, by: "GER", round: 2 }],
     });
     expect(recentConvoys(turns, 2, 0).byMe).toMatchObject([{ zone: "109", round: 1 }]);
-  });
-});
-
-describe("rulebook text", () => {
-  it("splits at form feeds, keeping page numbers", () => {
-    expect(splitTextPages("Page one\fPage two\f\fPage four")).toEqual([
-      { number: 1, text: "Page one" }, { number: 2, text: "Page two" }, { number: 4, text: "Page four" },
-    ]);
-  });
-  it("chunks plain text at paragraph breaks", () => {
-    const text = Array.from({ length: 10 }, (_, i) => `Paragraph ${i} ` + "x".repeat(900)).join("\n\n");
-    const pages = splitTextPages(text, 2000);
-    expect(pages.length).toBe(5);
-    expect(pages.every((p) => p.text.length <= 2000)).toBe(true);
-    expect(pages.map((p) => p.text).join("\n\n")).toBe(text);
   });
 });

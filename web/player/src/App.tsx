@@ -4,7 +4,6 @@ import {
   hasTech, initOwn, limitSec, normalize, powerOfEcon, priceFor, publicApi, techOf, useNow, usePoll, POWERS,
   type EconId, type GameState, type GameSummary,
 } from "@aa40/shared";
-import { RulesAssistant } from "./Rules";
 
 type Plan = Partial<Record<EconId, Record<string, number>>>;
 const PLAN_KEY = "aa40-plan";
@@ -16,8 +15,7 @@ export default function App() {
   const [state, setState] = useState<GameState | null>(null);
   const [sync, setSync] = useState("Loading…");
   const [sel, setSel] = useState<EconId>("GER");
-  const [tab, setTab] = useState<"plan" | "terr" | "hist" | "rules">("plan");
-  const [question, setQuestion] = useState("");
+  const [tab, setTab] = useState<"plan" | "terr" | "hist" | "tech">("plan");
 
   useEffect(() => {
     publicApi.listGames().then((list) => {
@@ -42,7 +40,8 @@ export default function App() {
   return (
     <>
       <header><div className="wrap">
-        <div><h1>Global 1940: player view</h1><div className="sync" role="status">{sync}</div></div>
+        <div><h1>Global 1940: player view</h1><div className="sync" role="status">{sync}</div>
+          <a href={"/display" + (gid ? "?game=" + encodeURIComponent(gid) : "")}>Table display (for a monitor)</a></div>
         <div className="gm"><label htmlFor="gsel" className="sync">Game</label>
           <select id="gsel" value={gid ?? ""} onChange={(e) => pick(e.target.value)}>
             {games.map((g) => <option key={g.id} value={g.id}>{g.name || "Game"}</option>)}
@@ -63,7 +62,7 @@ export default function App() {
           </div>
         </div>
         <nav className="views" aria-label="Views">
-          {([["plan", "Purchase planner"], ["terr", "Territories"], ["hist", "History"], ["rules", "Rules & tech"]] as const).map(([k, label]) => (
+          {([["plan", "Purchase planner"], ["terr", "Territories"], ["hist", "History"], ["tech", "Breakthroughs"]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </nav>
@@ -76,14 +75,7 @@ export default function App() {
             <div className="card" style={{ marginTop: 16 }}><h3>{ECON[sel].name}: convoy disruption</h3><ConvoyLog turns={state?.turns ?? {}} econ={sel} /></div>
           </section>
         )}
-        {tab === "rules" && (
-          <section className="rules">
-            <div className="card"><h3>Rules assistant</h3><RulesAssistant question={question} setQuestion={setQuestion} /></div>
-            <div className="card"><h3>Breakthroughs</h3>
-              <TechList doc={state?.doc} onAsk={(t) => setQuestion(`What does the ${t} breakthrough do?`)} />
-            </div>
-          </section>
-        )}
+        {tab === "tech" && <section className="card"><h3>Breakthroughs</h3><TechList doc={state?.doc} /></section>}
         <p className="note" style={{ margin: "24px 0" }}>Read-only view. The game is run from the admin panel.</p>
       </main>
     </>

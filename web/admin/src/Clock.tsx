@@ -61,6 +61,16 @@ export function Clock({ state, game, onEnd, draft, setDraft }: { state: GameStat
     onEnd();
   };
   const neverPen = !!s.nopen[p.id];
+  // Back to 0:00 and stopped, as if the turn hadn't started; a timeout taken this turn is given back.
+  const [confirmReset, setConfirmReset] = useState(false);
+  const canReset = st !== "idle" || c.acc > 0 || c.toBonus > 0;
+  const reset = () => {
+    game.mutate((d) => {
+      if (d.cur.toBonus && d.cur.toRound === d.cur.round) d.cur.tosUsed[side] = Math.max(0, d.cur.tosUsed[side] - 1);
+      d.cur = { ...d.cur, status: "idle", acc: 0, startedAt: 0, toBonus: 0 };
+    });
+    setConfirmReset(false);
+  };
 
   return (
     <section className="clock">
@@ -83,6 +93,12 @@ export function Clock({ state, game, onEnd, draft, setDraft }: { state: GameStat
           <button type="button" disabled={!lastT || st !== "idle" || game.saving} onClick={() => last && game.undo(last)}>
             {lastT ? `Undo ${POWERS[lastT.idx].name}, round ${lastT.round}` : "Undo last turn"}
           </button>
+          {confirmReset ? (
+            <>
+              <button type="button" className="del" onClick={reset}>Yes, reset to {fmt(limitSec(s, p.id, c.round, 0))}</button>
+              <button type="button" onClick={() => setConfirmReset(false)}>Keep the time</button>
+            </>
+          ) : <button type="button" disabled={!canReset} onClick={() => setConfirmReset(true)}>Reset timer</button>}
           <button type="button" role="switch" aria-checked={!off} disabled={neverPen} onClick={togglePen} className={off ? "penoff" : ""}>
             {neverPen ? "Penalties off for " + p.name : off ? "Penalties off this turn" : "Penalties on"}
           </button>

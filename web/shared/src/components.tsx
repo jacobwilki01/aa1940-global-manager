@@ -127,8 +127,8 @@ export function ConvoyLog({ turns, econ }: { turns: Record<string, TurnRecord>; 
   );
 }
 
-/** Breakthroughs per power. onAsk adds an "ask the rules assistant" button per technology. */
-export function TechList({ doc, onAsk, onRemove }: { doc: GameDoc | undefined; onAsk?: (tech: string) => void; onRemove?: (pid: PowerId, id: TechId) => void }) {
+/** Breakthroughs per power; onRemove adds a remove button (admin). */
+export function TechList({ doc, onRemove }: { doc: GameDoc | undefined; onRemove?: (pid: PowerId, id: TechId) => void }) {
   const any = POWERS.some((p) => techOf(doc, p.id).length);
   if (!any) return <p className="note">No breakthroughs yet.</p>;
   return (
@@ -140,7 +140,6 @@ export function TechList({ doc, onAsk, onRemove }: { doc: GameDoc | undefined; o
             {techOf(doc, p.id).map((b) => (
               <li key={b.id}>
                 <span>{TECH[b.id].name} <small className="note">{TECH[b.id].chart} · round {b.round}</small></span>
-                {onAsk && <button type="button" className="mini" onClick={() => onAsk(TECH[b.id].name)}>What does it do?</button>}
                 {onRemove && <button type="button" className="mini" aria-label={`Remove ${TECH[b.id].name} from ${p.name}`} onClick={() => onRemove(p.id, b.id)}>Remove</button>}
               </li>
             ))}

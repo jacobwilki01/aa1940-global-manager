@@ -1,5 +1,4 @@
 using Aa40.Api.Api;
-using Aa40.Api.Rules;
 using Aa40.Api.Storage;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -16,8 +15,6 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AdminAuth>();
 builder.Services.AddGameStore();
-builder.Services.AddSingleton<RulebookStore>();
-builder.Services.AddSingleton<IRulesAssistant, ClaudeRulesAssistant>();
 
 // Behind the host's proxy: take the client address from X-Forwarded-For (used to rate-limit wrong passwords).
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
@@ -70,7 +67,6 @@ app.UseStaticFiles(new StaticFileOptions
 });
 app.UseRouting();
 if (origins.Length > 0) app.UseCors();
-app.MapRulesApi();
 app.MapGameApi();
 app.MapFallbackToFile("/admin/{*path:nonfile}", "admin/index.html");
 app.MapFallbackToFile("index.html");
@@ -80,9 +76,6 @@ app.Logger.LogInformation("Storage: {Kind}. Admin password {State}.", store.Kind
     app.Services.GetRequiredService<AdminAuth>().Configured ? "is set" : "is NOT set: writes are disabled until ADMIN_PASSWORD is set");
 if (store.Kind == "file" && !app.Environment.IsDevelopment())
     app.Logger.LogWarning("Using file storage. On container hosts the disk is wiped on every deploy: set KV_REST_API_URL and KV_REST_API_TOKEN for Upstash Redis.");
-
-app.Logger.LogInformation("Rules assistant: {State}.", app.Services.GetRequiredService<IRulesAssistant>().Configured
-    ? "on" : "off (set ANTHROPIC_API_KEY to turn it on)");
 
 app.Run();
 

@@ -1,0 +1,28 @@
+/* /display: sized from the viewport so it fills any monitor. */
+.disp{position:fixed;inset:0;display:grid;grid-template-rows:auto 1fr auto auto;background:#0d1114;color:#eef2ef;
+  font-family:Archivo,Inter,system-ui,sans-serif;overflow:hidden;border-top:1.4vh solid var(--pc)}
+.disp.hide-cursor{cursor:none}
+.disp.hide-cursor .d-fs{opacity:0;pointer-events:none}
+.d-wait{margin:auto;font-size:4vw;opacity:.7}
+.d-top{display:flex;justify-content:space-between;padding:2vh 3vw;font-size:2.6vh;letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+.d-main{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0}
+.d-label{font-size:2.4vh;letter-spacing:.14em;text-transform:uppercase;opacity:.6}
+.d-power{margin:.5vh 0 0;font-size:min(11vh,8vw);font-weight:800;line-height:1;color:var(--pc);text-shadow:0 0 .4em rgb(0 0 0 / .5)}
+.d-time{font-size:min(34vh,24vw);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.d-track{width:70vw;height:1.6vh;border-radius:1vh;background:#253036;overflow:hidden}
+.d-track i{display:block;height:100%;background:var(--pc);transition:width .2s linear}
+.d-status{margin-top:2vh;font-size:4.2vh;font-weight:600;min-height:1.2em}
+.d-tech{margin-top:1vh;font-size:2.6vh;opacity:.7}
+.d-next{display:flex;align-items:baseline;justify-content:center;gap:2vw;padding:2vh 3vw;font-size:5vh}
+.d-next b{color:var(--nc)}
+.d-order{display:flex;justify-content:center;flex-wrap:wrap;gap:1vw;padding:0 3vw 3vh}
+.d-order span{font-size:2.4vh;padding:.6vh 1.2vw;border-radius:99px;border:2px solid var(--oc);opacity:.85}
+.d-order span.done{opacity:.35}
+.d-order span.now{background:var(--oc);color:#fff;opacity:1}
+.d-fs{position:absolute;right:2vw;bottom:2vh;transition:opacity .3s}
+.d-err{position:absolute;left:2vw;bottom:2vh;font-size:2vh;color:#f3b0a6}
+.disp.warn .d-time{color:#f2c14e}
+.disp.over .d-time,.disp.pen .d-time{color:#ff6b57}
+.disp.pen{animation:d-pulse 2s ease-in-out infinite}
+@keyframes d-pulse{50%{background:#3a1410}}
+@media (prefers-reduced-motion:reduce){.disp.pen{animation:none;background:#2a110e}}
