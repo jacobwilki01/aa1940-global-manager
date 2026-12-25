@@ -7,8 +7,11 @@ namespace Aa40.Api.Storage;
 /// Stores each game as one JSON file in a folder. For local development, or a host with a persistent disk.
 /// (Container hosts like Vercel and Render's free tier wipe the disk on every deploy or restart: use Upstash there.)
 /// </summary>
-public sealed class FileGameStore(string directory) : IGameStore
+public sealed class FileGameStore(string directory, TimeProvider? clock = null) : IGameStore, IKeyValueStore
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    // Counters only matter while the server runs, so they stay in memory.
+    private readonly Dictionary<string, (long Count, DateTimeOffset Expires)> _counters = [];
     private readonly SemaphoreSlim _lock = new(1, 1);
     public string Kind => "file";
 
@@ -91,5 +94,39 @@ public sealed class FileGameStore(string directory) : IGameStore
             return true;
         }
         finally { _lock.Release(); }
+    }
+
+    private string KvPath(string key) =>
+        Path.Combine(directory, "kv", Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(key)) + ".txt");
+
+    async Task<string?> IKeyValueStore.GetAsync(string key, CancellationToken ct)
+    {
+        var p = KvPath(key);
+        return File.Exists(p) ? await File.ReadAllTextAsync(p, ct) : null;
+    }
+
+    async Task IKeyValueStore.SetAsync(string key, string value, CancellationToken ct)
+    {
+        var p = KvPath(key);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        await File.WriteAllTextAsync(p + ".tmp", value, ct);
+        File.Move(p + ".tmp", p, overwrite: true);
+    }
+
+    Task IKeyValueStore.DeleteAsync(string key, CancellationToken ct)
+    {
+        File.Delete(KvPath(key));
+        return Task.CompletedTask;
+    }
+
+    Task<long> IKeyValueStore.IncrementAsync(string key, TimeSpan ttl, CancellationToken ct)
+    {
+        lock (_counters)
+        {
+            var now = _clock.GetUtcNow();
+            var c = _counters.TryGetValue(key, out var v) && v.Expires > now ? (v.Count + 1, v.Expires) : (1, now + ttl);
+            _counters[key] = c;
+            return Task.FromResult(c.Item1);
+        }
     }
 }

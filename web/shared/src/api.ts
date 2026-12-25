@@ -28,6 +28,19 @@ async function call<T>(method: string, path: string, opts: { key?: string; body?
   return { status: r.status, data: j as T, rev: revOf(r) };
 }
 
+export interface RulesStatus {
+  /** A rulebook is loaded and the server has an API key. */
+  ready: boolean;
+  configured: boolean;
+  book: { title: string; pages: number; chars: number; uploadedAt: number } | null;
+  perHour: number;
+  perDay: number;
+  maxQuestion: number;
+}
+export interface RulesCitation { page: number; quote: string }
+export interface RulesAnswer { answered: boolean; segments: { text: string; citations: RulesCitation[] }[] }
+export interface RulebookPageText { number: number; text: string }
+
 const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 /** Public, read-only calls. */
@@ -38,6 +51,8 @@ export const publicApi = {
     const r = await call<GameState>("GET", g(id), { ifNoneMatch: knownRev });
     return r.status === 304 ? null : r.data;
   },
+  rulesStatus: async () => (await call<RulesStatus>("GET", "/api/rules")).data!,
+  askRules: async (question: string) => (await call<RulesAnswer>("POST", "/api/rules/ask", { body: { question } })).data!,
 };
 
 export interface WriteResult { id: string; rev: number }
@@ -53,6 +68,10 @@ export class AdminApi {
   async saveTurn(id: string, turnId: string, turn: TurnRecord, doc: GameDoc, rev: number) {
     return (await call<WriteResult>("PUT", `${g(id)}/turns/${encodeURIComponent(turnId)}`, { key: this.key, body: { turn, doc }, ifMatch: rev })).data!;
   }
+  async uploadRules(title: string, pages: RulebookPageText[]) {
+    return (await call<NonNullable<RulesStatus["book"]>>("PUT", "/api/rules", { key: this.key, body: { title, pages } })).data!;
+  }
+  async deleteRules() { await call("DELETE", "/api/rules", { key: this.key }); }
   /** Remove the last turn record and save the restored document in one atomic write. */
   async undo(id: string, turnId: string, doc: GameDoc, rev: number) {
     return (await call<WriteResult>("POST", `${g(id)}/undo`, { key: this.key, body: { turnId, doc }, ifMatch: rev })).data!;

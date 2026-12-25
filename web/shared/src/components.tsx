@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ECON, ECON_IDS, fmt } from "./rules";
-import type { EconId, TurnRecord } from "./types";
+import { ECON, ECON_IDS, POWERS, TECH, fmt, techOf, type TechId } from "./rules";
+import type { EconId, GameDoc, PowerId, TurnRecord } from "./types";
 
 /** Re-render on an interval (for the running clock). */
 export function useNow(ms = 250) {
@@ -84,7 +84,7 @@ export function HistoryTable({ turns, econ, detailed = false }: { turns: Record<
   return (
     <div className="scroll">
       <table>
-        <thead><tr><th>Round</th><th>Bank before</th><th>Spent</th><th>Bought</th><th>Income</th><th>Territories</th><th>Objectives</th><th>Penalty</th><th>Other</th><th>Bank after</th>{detailed && <><th>Time</th><th>Note</th></>}</tr></thead>
+        <thead><tr><th>Round</th><th>Bank before</th><th>Spent</th><th>Bought</th><th>Income</th><th>Territories</th><th>Objectives</th><th>Penalty</th><th>Convoys</th><th>Other</th><th>Bank after</th>{detailed && <><th>Time</th><th>Note</th></>}</tr></thead>
         <tbody>
           {rows.map(({ id, t, r }) => (
             <tr key={id}>
@@ -96,6 +96,7 @@ export function HistoryTable({ turns, econ, detailed = false }: { turns: Record<
               <td className="wrapc">{[...(r.captured || []).map((x) => "+" + x), ...(r.lost || []).map((x) => "−" + x)].join(", ")}</td>
               <td>{r.objectives}</td>
               <td className={r.penalty ? "neg" : ""}>{r.penalty ? "−" + r.penalty : 0}{t.penaltyOff ? " (waived)" : ""}</td>
+              <td className={r.convoy ? "neg" : ""}>{r.convoy ? "−" + r.convoy : 0}</td>
               <td>{r.adj}</td>
               <td><b>{r.after}</b></td>
               {detailed && <><td>{fmt(t.used)} / {fmt(t.limit)}</td><td style={{ textAlign: "left" }}>{r.note || ""}</td></>}
@@ -103,6 +104,49 @@ export function HistoryTable({ turns, econ, detailed = false }: { turns: Record<
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** Every convoy disruption recorded in the game, newest first; optionally only those involving one economy. */
+export function ConvoyLog({ turns, econ }: { turns: Record<string, TurnRecord>; econ?: EconId }) {
+  const rows = Object.keys(turns).sort().reverse().flatMap((k) => (turns[k].convoys ?? []).map((c, i) => ({ key: k + i, t: turns[k], c })))
+    .filter(({ t, c }) => !econ || c.victim === econ || POWERS[t.idx].econ.includes(econ));
+  if (!rows.length) return <p className="note">No convoy disruption recorded{econ ? ` involving ${ECON[econ].name}` : ""}.</p>;
+  return (
+    <div className="scroll">
+      <table>
+        <thead><tr><th>Round</th><th>Recorded on</th><th>Sea zone</th><th>Lost by</th><th>IPC</th></tr></thead>
+        <tbody>
+          {rows.map(({ key, t, c }) => (
+            <tr key={key}><td>{t.round}</td><td>{POWERS[t.idx].name}'s turn</td><td>SZ {c.zone}</td><td>{ECON[c.victim].name}</td><td className="neg">−{c.ipc}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Breakthroughs per power. onAsk adds an "ask the rules assistant" button per technology. */
+export function TechList({ doc, onAsk, onRemove }: { doc: GameDoc | undefined; onAsk?: (tech: string) => void; onRemove?: (pid: PowerId, id: TechId) => void }) {
+  const any = POWERS.some((p) => techOf(doc, p.id).length);
+  if (!any) return <p className="note">No breakthroughs yet.</p>;
+  return (
+    <div className="techs">
+      {POWERS.filter((p) => techOf(doc, p.id).length).map((p) => (
+        <div key={p.id} className="tech" style={{ borderLeftColor: ECON[p.econ[0]].color }}>
+          <b>{p.name}</b>
+          <ul>
+            {techOf(doc, p.id).map((b) => (
+              <li key={b.id}>
+                <span>{TECH[b.id].name} <small className="note">{TECH[b.id].chart} · round {b.round}</small></span>
+                {onAsk && <button type="button" className="mini" onClick={() => onAsk(TECH[b.id].name)}>What does it do?</button>}
+                {onRemove && <button type="button" className="mini" aria-label={`Remove ${TECH[b.id].name} from ${p.name}`} onClick={() => onRemove(p.id, b.id)}>Remove</button>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }

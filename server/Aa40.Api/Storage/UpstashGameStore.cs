@@ -15,7 +15,7 @@ namespace Aa40.Api.Storage;
 /// plus one new key, rev:{id}, the revision counter (missing = 0, as for games the old app wrote).
 /// Writes run as Lua scripts, so the revision check and the write happen as one atomic step.
 /// </summary>
-public sealed class UpstashGameStore(HttpClient http) : IGameStore
+public sealed class UpstashGameStore(HttpClient http) : IGameStore, IKeyValueStore
 {
     public string Kind => "upstash";
 
@@ -146,6 +146,26 @@ public sealed class UpstashGameStore(HttpClient http) : IGameStore
         var k = Keys(id);
         return (await Command(ct, "EVAL", DeleteScript, "4", k[0], k[1], k[2], k[3], id)).GetInt64() > 0;
     }
+
+    // KEYS: counter. ARGV: ttl seconds. INCR, and set the expiry when the counter is new.
+    internal const string IncrScript = """
+        local n = redis.call('INCR', KEYS[1])
+        if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+        return n
+        """;
+
+    async Task<string?> IKeyValueStore.GetAsync(string key, CancellationToken ct)
+    {
+        var r = await Command(ct, "GET", key);
+        return r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+    }
+
+    async Task IKeyValueStore.SetAsync(string key, string value, CancellationToken ct) => await Command(ct, "SET", key, value);
+
+    async Task IKeyValueStore.DeleteAsync(string key, CancellationToken ct) => await Command(ct, "DEL", key);
+
+    async Task<long> IKeyValueStore.IncrementAsync(string key, TimeSpan ttl, CancellationToken ct) =>
+        (await Command(ct, "EVAL", IncrScript, "1", key, ((long)ttl.TotalSeconds).ToString())).GetInt64();
 
     /// <summary>Configure an HttpClient for Upstash's REST endpoint.</summary>
     public static void Configure(HttpClient c, string url, string token)

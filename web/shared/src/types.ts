@@ -56,6 +56,14 @@ export interface ClockState {
   penOff?: boolean;
 }
 
+import type { TechId } from "./data/research";
+
+/** A research breakthrough a power has made. */
+export interface Breakthrough { id: TechId; round: number }
+
+/** Convoy disruption recorded in a turn: the victim economy loses ipc from its bank. */
+export interface ConvoyHit { zone: string; victim: EconId; ipc: number }
+
 export interface GameDoc {
   name: string;
   createdAt: number;
@@ -67,6 +75,8 @@ export interface GameDoc {
   claimed: Record<string, boolean>;
   own: Record<string, Owner>;
   cur: ClockState;
+  /** Breakthroughs per power (missing on games from older versions). */
+  tech?: Partial<Record<PowerId, Breakthrough[]>>;
 }
 
 export type Answer = boolean | number | string | undefined;
@@ -84,6 +94,8 @@ export interface EconTurn {
   objectives: number;
   penalty: number;
   adj: number;
+  /** IPCs this economy lost to convoy disruption recorded on its own turn. */
+  convoy?: number;
   after: number;
   note: string;
   capital: boolean | null;
@@ -101,6 +113,10 @@ export interface TurnRecord {
   savedAt: number;
   econ: Partial<Record<EconId, EconTurn>>;
   onceClaimed: string[];
+  /** Convoy disruption recorded this turn. */
+  convoys?: ConvoyHit[];
+  /** Banks of victims outside this power, before the convoy losses (for undo). */
+  convoyBefore?: Partial<Record<EconId, number>>;
 }
 
 /** What GET /api/games/{id} returns. */

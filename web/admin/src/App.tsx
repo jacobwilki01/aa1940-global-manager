@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  AdminApi, DEFAULT_SETTINGS, HistoryTable, IncomeChart, ECON, ECON_IDS, freshGame, isAuth, penaltiesOff, publicApi,
+  AdminApi, ConvoyLog, DEFAULT_SETTINGS, HistoryTable, IncomeChart, ECON, ECON_IDS, freshGame, isAuth, penaltiesOff, publicApi,
   type Draft, type EconId, type GameState, type GameSummary,
 } from "@aa40/shared";
 import { useAdminGame } from "./useAdminGame";
@@ -112,7 +112,7 @@ export default function App() {
           <Clock state={s} game={game} onEnd={() => setCollectOpen(true)} draft={draft} setDraft={setDraft} />
         )}
         {s && tab === "ledger" && <Ledger turns={s.turns} />}
-        {s && tab === "set" && <SettingsView state={s} mutate={game.mutate} onDelete={deleteGame} />}
+        {s && tab === "set" && <SettingsView state={s} mutate={game.mutate} onDelete={deleteGame} api={api!} />}
       </main>
 
       {s && collectOpen && (
@@ -140,6 +140,7 @@ function Ledger({ turns }: { turns: GameState["turns"] }) {
         <div className="chips">{ECON_IDS.map((e) => <button key={e} type="button" aria-pressed={e === sel} onClick={() => setSel(e)}>{ECON[e].name}</button>)}</div>
         <HistoryTable turns={turns} econ={sel} detailed />
       </div>
+      <div className="card" style={{ marginTop: 16 }}><h3>Convoy disruption</h3><ConvoyLog turns={turns} /></div>
     </section>
   );
 }

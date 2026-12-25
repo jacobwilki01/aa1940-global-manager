@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_SETTINGS, ECON, ECON_IDS, HistoryTable, IncomeChart, TT, UNITS, elapsedMs, fmt, initOwn, limitSec, normalize, publicApi,
-  unitCost, useNow, usePoll, POWERS,
+  ConvoyLog, DEFAULT_SETTINGS, ECON, ECON_IDS, HistoryTable, IncomeChart, SHIPYARD_COSTS, TECH, TT, TechList, UNITS, elapsedMs, fmt,
+  hasTech, initOwn, limitSec, normalize, powerOfEcon, priceFor, publicApi, techOf, useNow, usePoll, POWERS,
   type EconId, type GameState, type GameSummary,
 } from "@aa40/shared";
+import { RulesAssistant } from "./Rules";
 
 type Plan = Partial<Record<EconId, Record<string, number>>>;
 const PLAN_KEY = "aa40-plan";
@@ -15,7 +16,8 @@ export default function App() {
   const [state, setState] = useState<GameState | null>(null);
   const [sync, setSync] = useState("Loading…");
   const [sel, setSel] = useState<EconId>("GER");
-  const [tab, setTab] = useState<"plan" | "terr" | "hist">("plan");
+  const [tab, setTab] = useState<"plan" | "terr" | "hist" | "rules">("plan");
+  const [question, setQuestion] = useState("");
 
   useEffect(() => {
     publicApi.listGames().then((list) => {
@@ -61,7 +63,7 @@ export default function App() {
           </div>
         </div>
         <nav className="views" aria-label="Views">
-          {([["plan", "Purchase planner"], ["terr", "Territories"], ["hist", "History"]] as const).map(([k, label]) => (
+          {([["plan", "Purchase planner"], ["terr", "Territories"], ["hist", "History"], ["rules", "Rules & tech"]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </nav>
@@ -71,6 +73,15 @@ export default function App() {
           <section>
             <div className="card"><h3>Income per round, all powers</h3><IncomeChart turns={state?.turns ?? {}} highlight={sel} height={240} /></div>
             <div className="card" style={{ marginTop: 16 }}><h3>{ECON[sel].name}: turn history</h3><HistoryTable turns={state?.turns ?? {}} econ={sel} /></div>
+            <div className="card" style={{ marginTop: 16 }}><h3>{ECON[sel].name}: convoy disruption</h3><ConvoyLog turns={state?.turns ?? {}} econ={sel} /></div>
+          </section>
+        )}
+        {tab === "rules" && (
+          <section className="rules">
+            <div className="card"><h3>Rules assistant</h3><RulesAssistant question={question} setQuestion={setQuestion} /></div>
+            <div className="card"><h3>Breakthroughs</h3>
+              <TechList doc={state?.doc} onAsk={(t) => setQuestion(`What does the ${t} breakthrough do?`)} />
+            </div>
           </section>
         )}
         <p className="note" style={{ margin: "24px 0" }}>Read-only view. The game is run from the admin panel.</p>
@@ -91,6 +102,7 @@ function ClockFace({ state }: { state: GameState | null }) {
       <div className={"time" + (!idle && left < 0 ? " over" : "")}>{fmt(idle ? lim : left)}</div>
       <div className="track"><i style={{ width: (idle ? 0 : Math.min(100, (used / lim) * 100)) + "%" }} /></div>
       <div className="status">{idle ? "Turn not started yet." : c.status === "pause" ? "Paused for dice." : left >= 0 ? "Turn in progress." : "Over time."}</div>
+      {techOf(doc, p.id).length > 0 && <div className="remind">{p.name}'s breakthroughs: {techOf(doc, p.id).map((b) => TECH[b.id].name).join(", ")}.</div>}
     </div>
   );
 }
@@ -99,19 +111,20 @@ function Planner({ state, sel }: { state: GameState | null; sel: EconId }) {
   const [plan, setPlan] = useState<Plan>(loadPlan);
   const [extra, setExtra] = useState("0");
   useEffect(() => { try { localStorage.setItem(PLAN_KEY, JSON.stringify(plan)); } catch { /* private mode */ } }, [plan]);
-  const s = state?.doc.settings, bank = state?.doc.banks[sel] ?? 0, cart = plan[sel] ?? {};
-  const total = UNITS.reduce((a, [u]) => a + (cart[u] || 0) * unitCost(s, u), 0), B = bank + (+extra || 0), left = B - total;
+  const doc = state?.doc, pid = powerOfEcon(sel).id, bank = doc?.banks[sel] ?? 0, cart = plan[sel] ?? {};
+  const cost = (u: string) => priceFor(doc, pid, u), yards = hasTech(doc, pid, "shipyards");
+  const total = UNITS.reduce((a, [u]) => a + (cart[u] || 0) * cost(u), 0), B = bank + (+extra || 0), left = B - total;
   const change = (u: string, d: number) => setPlan((p) => ({ ...p, [sel]: { ...(p[sel] ?? {}), [u]: Math.max(0, ((p[sel] ?? {})[u] || 0) + d) } }));
   return (
     <section className="plan">
       <div className="card"><h3>Try a purchase for {ECON[sel].name}</h3>
-        <p className="note">Add units to see what this power can and can't afford. Nothing here changes the game.</p>
+        <p className="note">Add units to see what this power can and can't afford. Nothing here changes the game.{yards ? " Ships are at Improved Shipyards prices." : ""}</p>
         <div className="units">
           {UNITS.map(([u]) => {
-            const c = unitCost(s, u), n = cart[u] || 0, ok = c <= left, can = c > 0 ? Math.floor(Math.max(0, left) / c) : 99;
+            const c = cost(u), n = cart[u] || 0, ok = c <= left, can = c > 0 ? Math.floor(Math.max(0, left) / c) : 99;
             return (
               <div key={u} className={"urow" + (ok ? "" : " no")}>
-                <span className="nm">{u} <small>{c} IPC each</small></span>
+                <span className="nm">{u} <small>{c} IPC each{yards && SHIPYARD_COSTS[u] !== undefined ? " (shipyards)" : ""}</small></span>
                 <small className="can">{ok ? `can add ${can} more` : n ? "can't add more" : "can't afford"}</small>
                 <span className="st">
                   <button type="button" aria-label={`One fewer ${u}`} disabled={!n} onClick={() => change(u, -1)}>−</button>
@@ -131,7 +144,7 @@ function Planner({ state, sel }: { state: GameState | null; sel: EconId }) {
         <div className={"big" + (left < 0 ? " neg" : "")} data-testid="left">{left}</div>
         <div className={"meter" + (left < 0 ? " over" : "")}><i style={{ width: (B > 0 ? Math.min(100, (total / B) * 100) : 0) + "%" }} /></div>
         <div className="lines">
-          {UNITS.filter(([u]) => cart[u]).map(([u]) => <div key={u}><span>{cart[u]} × {u}</span><span>{cart[u] * unitCost(s, u)}</span></div>)}
+          {UNITS.filter(([u]) => cart[u]).map(([u]) => <div key={u}><span>{cart[u]} × {u}</span><span>{cart[u] * cost(u)}</span></div>)}
           {!UNITS.some(([u]) => cart[u]) && <div className="note">Nothing added yet.</div>}
           <div style={{ borderTop: "1px solid var(--line)", paddingTop: 4 }}><b>Total</b><b>{total} of {B}</b></div>
         </div>

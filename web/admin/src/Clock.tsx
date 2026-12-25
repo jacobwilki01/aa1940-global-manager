@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ECON, ECON_IDS, POWERS, currentPower, elapsedMs, fmt, lastTurnId, limitSec, penaltiesOff, penaltyFor, turnId, useNow,
-  type Draft, type GameState,
+  ECON, ECON_IDS, POWERS, TECH, TECH_CHARTS, TechList, currentPower, elapsedMs, fmt, lastTurnId, limitSec, penaltiesOff, penaltyFor,
+  techOf, turnId, useNow,
+  type Draft, type GameState, type PowerId, type TechId,
 } from "@aa40/shared";
 import type { useAdminGame } from "./useAdminGame";
 
@@ -69,6 +70,11 @@ export function Clock({ state, game, onEnd, draft, setDraft }: { state: GameStat
         <div className={"time" + (left < 0 ? " over" : "")} data-testid="time">{fmt(left)}</div>
         <div className={"track" + (left < 0 ? " over" : "")}><i style={{ width: Math.min(100, (used / lim) * 100) + "%" }} /></div>
         <div className="status" aria-live="polite">{msg}</div>
+        {techOf(doc, p.id).length > 0 && (
+          <div className="remind" data-testid="tech-remind">
+            {p.name}'s breakthroughs: {techOf(doc, p.id).map((b) => TECH[b.id].name).join(", ")}.
+          </div>
+        )}
         <div className="ctrl">
           <button className="main" type="button" disabled={st !== "idle"} onClick={start}>{st === "idle" ? "Start turn" : "Running"}</button>
           <button type="button" disabled={st === "idle"} onClick={pause}>{st === "pause" ? "Resume" : "Pause for dice"}</button>
@@ -98,6 +104,7 @@ export function Clock({ state, game, onEnd, draft, setDraft }: { state: GameStat
             })}
           </div>
         </div>
+        <Research state={state} game={game} />
         <div className="card"><h3>Treasuries</h3>
           <div className="banks" data-testid="banks">
             {ECON_IDS.map((e) => <div key={e} style={{ borderLeftColor: ECON[e].color }}><b>{doc.banks[e] ?? 0}</b><span>{ECON[e].name}</span></div>)}
@@ -106,5 +113,46 @@ export function Clock({ state, game, onEnd, draft, setDraft }: { state: GameStat
         </div>
       </div>
     </section>
+  );
+}
+
+/** Record breakthroughs from the Research & Development phase, and take back a mistake. */
+function Research({ state, game }: { state: GameState; game: Game }) {
+  const { doc } = state, p = currentPower(doc);
+  const [who, setWho] = useState<PowerId | "">("");
+  const [pick, setPick] = useState<TechId | "">("");
+  const pid = who || p.id, have = new Set(techOf(doc, pid).map((b) => b.id));
+  const add = () => {
+    if (!pick) return;
+    game.mutate((d) => {
+      d.tech ??= {};
+      const list = d.tech[pid] ??= [];
+      if (!list.some((b) => b.id === pick)) list.push({ id: pick, round: d.cur.round });
+    });
+    setPick("");
+  };
+  const remove = (owner: PowerId, id: TechId) => game.mutate((d) => {
+    d.tech ??= {};
+    d.tech[owner] = (d.tech[owner] ?? []).filter((b) => b.id !== id);
+  });
+  return (
+    <div className="card"><h3>Breakthroughs</h3>
+      <TechList doc={doc} onRemove={remove} />
+      <div className="f2">
+        <label>Power<select value={pid} onChange={(e) => { setWho(e.target.value as PowerId); setPick(""); }}>
+          {POWERS.map((x) => <option key={x.id} value={x.id}>{x.name}{x.id === p.id ? " (now)" : ""}</option>)}
+        </select></label>
+        <label>Technology<select value={pick} onChange={(e) => setPick(e.target.value as TechId)} aria-label="Technology">
+          <option value="">Choose…</option>
+          {TECH_CHARTS.map((c) => (
+            <optgroup key={c.name} label={c.name}>
+              {c.techs.map((t) => <option key={t.id} value={t.id} disabled={have.has(t.id)}>{t.name}{have.has(t.id) ? " (has it)" : ""}</option>)}
+            </optgroup>
+          ))}
+        </select></label>
+      </div>
+      <button type="button" disabled={!pick} onClick={add} style={{ marginTop: 8 }}>Record breakthrough</button>
+      <p className="note">Shown to players, and reminded on that power's turn. Improved Shipyards prices are used in purchases.</p>
+    </div>
   );
 }

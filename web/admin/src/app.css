@@ -48,3 +48,8 @@ button.del{background:var(--bad);color:#fff;border-color:var(--bad)}
 .total b{font:800 24px Archivo,sans-serif}
 .foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
 .foot .save{background:var(--strip);color:#fff;border-color:var(--strip)}
+.cvrow{display:grid;grid-template-columns:minmax(90px,1fr) minmax(140px,2fr) minmax(80px,1fr) auto;gap:10px;align-items:end;padding:8px 0;border-top:1px solid var(--line)}
+.cvrow label{display:grid;gap:4px;font-size:13px}
+.cvrow small{grid-column:1/-1}
+.cvrow.miss{background:light-dark(#fdecea,#3a1d1a);border-radius:8px;padding:8px}
+@media (max-width:560px){.cvrow{grid-template-columns:1fr 1fr}}

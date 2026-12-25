@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ECON, ECON_IDS, POWERS, UNITS, unitCost, type GameDoc, type GameState, type Settings } from "@aa40/shared";
+import { ECON, ECON_IDS, POWERS, UNITS, unitCost, type AdminApi, type GameDoc, type GameState, type Settings } from "@aa40/shared";
+import { RulebookCard } from "./Rulebook";
 
 type Mutate = (fn: (doc: GameDoc) => void, delayMs?: number) => void;
 
@@ -14,7 +15,7 @@ function Row({ label, sub, min, max, step, value, onChange }: { label: string; s
 }
 
 /** Settings save to the current game as they change (debounced). */
-export function SettingsView({ state, mutate, onDelete }: { state: GameState; mutate: Mutate; onDelete: () => void }) {
+export function SettingsView({ state, mutate, onDelete, api }: { state: GameState; mutate: Mutate; onDelete: () => void; api: AdminApi }) {
   const s = state.doc.settings;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = (fn: (s: Settings) => void) => mutate((d) => fn(d.settings), 500);
@@ -43,7 +44,7 @@ export function SettingsView({ state, mutate, onDelete }: { state: GameState; mu
           <Row label="Timeout length" sub="minutes added" min={1} max={10} step={1} value={s.tolen} onChange={rule("tolen")} />
         </div>
         <div className="card"><h3>Shop prices (IPC)</h3>
-          <p className="note">Change these for house rules or technologies. Applies to this game.</p>
+          <p className="note">Change these for house rules. Applies to this game. A power with Improved Shipyards pays the shipyard prices for ships instead.</p>
           {UNITS.map(([u]) => <Row key={u} label={u} min={0} max={40} step={1} value={unitCost(s, u)} onChange={(v) => set((x) => { x.costs[u] = v; })} />)}
         </div>
         <div className="card"><h3>Starting treasuries</h3>
@@ -52,6 +53,7 @@ export function SettingsView({ state, mutate, onDelete }: { state: GameState; mu
         </div>
       </div>
       <p className="note">Settings save to the current game as you change them.</p>
+      <div style={{ marginBottom: 16 }}><RulebookCard api={api} /></div>
       <div className="card danger" style={{ marginBottom: 24 }}><h3>Delete this game</h3>
         <p className="note">Removes “{state.doc.name}” and all its saved turns for everyone. This can't be undone.</p>
         {confirmDelete

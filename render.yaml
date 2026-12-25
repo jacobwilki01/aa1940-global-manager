@@ -17,3 +17,5 @@ services:
         sync: false
       - key: KV_REST_API_TOKEN
         sync: false
+      - key: ANTHROPIC_API_KEY # optional: turns on the rules assistant
+        sync: false
