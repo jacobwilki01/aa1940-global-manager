@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ECON, POWERS, TECH, elapsedMs, fmt, limitSec, normalize, penaltiesOff, penaltyFor, publicApi, techOf, turnId, useNow, usePoll,
+  ECON, POWERS, TECH, elapsedMs, fmt, limitSec, normalize, penaltiesOff, penaltyFor, publicApi, liveText, techOf, turnId, useGameFeed, useNow,
   type GameState,
 } from "@aa40/shared";
 
@@ -19,14 +19,9 @@ export default function Display() {
     publicApi.listGames().then((l) => (l.length ? setGid(l[0].id) : setErr("No games yet."))).catch((e) => setErr(e.message));
   }, [gid]);
 
-  usePoll(async () => {
-    if (!gid) return;
-    try {
-      const next = await publicApi.getGame(gid, state?.id === gid ? state.rev : undefined);
-      if (next) { normalize(next.doc); setState(next); }
-      setErr("");
-    } catch (e) { setErr("Can't reach the game: " + (e as Error).message); }
-  }, 2000, [gid]);
+  const live = useGameFeed(gid, () => (state?.id === gid ? state.rev : undefined), (next) => { normalize(next.doc); setState(next); });
+  // Only worth showing on the big screen when something is wrong.
+  const warn = live.s === "offline" || live.s === "gone" ? liveText(live) : "";
 
   useWakeLock();
   const idleMouse = useIdleMouse();
@@ -77,7 +72,8 @@ export default function Display() {
         })}
       </div>
       <button type="button" className="d-fs" onClick={toggleFullscreen}>Full screen</button>
-      {err && <div className="d-err">{err}</div>}
+      {(err || warn) && <div className="d-err">{err || warn}</div>}
+      <div className={"d-live " + live.s} title={liveText(live)} aria-label={liveText(live)} data-testid="d-live" />
     </div>
   );
 }

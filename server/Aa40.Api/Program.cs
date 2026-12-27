@@ -15,6 +15,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AdminAuth>();
 builder.Services.AddGameStore();
+builder.Services.AddSingleton<GameChanges>();
 
 // Behind the host's proxy: take the client address from X-Forwarded-For (used to rate-limit wrong passwords).
 builder.Services.Configure<ForwardedHeadersOptions>(o =>

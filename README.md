@@ -35,6 +35,7 @@ Reads are public. Writes need the header `X-Admin-Key: <ADMIN_PASSWORD>`.
 | `GET /api/auth` | 200 if the admin key is right, 401 if not, 429 after 10 wrong tries in 10 minutes |
 | `GET /api/games` | list of `{id, name, createdAt}`, newest first |
 | `GET /api/games/{id}` | `{id, rev, doc, turns}`; `ETag: "rev"`; send `If-None-Match` to get 304 when nothing changed |
+| `GET /api/games/{id}/events` | live stream (server-sent events): `event: state` with `{id, rev, doc, turns}` at once and after every change, `hello` if `?rev=` / `Last-Event-ID` is already current, `gone` when deleted. Closes after `STREAM_SECONDS`; clients reconnect |
 | `POST /api/games` | create from `{doc}`; returns `{id, rev}` (201) |
 | `PUT /api/games/{id}` | replace the document: `{doc}` + `If-Match: "rev"` |
 | `DELETE /api/games/{id}` | delete the game and its turns |
@@ -51,6 +52,8 @@ Configuration (environment variables):
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Upstash REST URL and token (set by Vercel's Upstash integration). `UPSTASH_REDIS_REST_URL` / `_TOKEN` also work. Without them, games are saved as files in `DATA_DIR`. |
 | `DATA_DIR` | folder for file storage (default `./data`; the image uses `/tmp/aa40-data`, wiped on restart) |
 | `PORT` | port to listen on (the image defaults to 8080) |
+| `STREAM_SECONDS` | how long one live stream stays open before the client reconnects (default 240, under Vercel Hobby's 300 s request limit) |
+| `STREAM_CHECK_MS` | how often a stream checks storage for changes saved by another server instance (default 1000) |
 | `ALLOWED_ORIGINS` | comma-separated origins, only if the frontends are hosted on a different domain from the API |
 
 ## Run it locally
@@ -69,11 +72,20 @@ npm run dev:player    # http://localhost:5174/
 
 To try the production image: `docker build -t aa40 . && docker run -p 8080:8080 -e ADMIN_PASSWORD=dev aa40`, then open http://localhost:8080/admin/.
 
+## Live updates
+
+Every screen (admin, player view, table display) listens to the game's event stream, so when the admin starts, pauses, resets or ends a turn, the others update within a moment instead of on their next poll.
+
+- A save wakes the streams on the same server instance at once. If the host runs more than one instance, each stream also checks storage every second, so at worst it's about a second late (one shared read per game per instance, thanks to the storage cache).
+- A hidden tab (phone locked, tab in the background) closes its stream and catches up the moment it's shown. Browsers throttle timers in background tabs, sometimes to once a minute, which is the most likely cause of the old delay.
+- If the stream can't get through (a proxy that buffers responses, say), screens fall back to polling every 3 s and try the stream again later. The status line says which: "Live: updates instantly" or "checking every few seconds". On the table display, a small dot in the top-left corner is green when live, amber when polling and red when offline.
+- After an hour with no changes, a screen stops streaming and checks every 10 s, so a display left on overnight doesn't keep the server busy. The next change turns streaming back on.
+
 ## Tests
 
 ```sh
-cd server && dotnet test     # 20 tests: API, both stores, Lua scripts, cache, lockout
-cd web && npm run typecheck && npm test   # 24 tests: ledger, convoy and breakthrough maths + end to end against the real API (admin, player, table display)
+cd server && dotnet test     # 24 tests: API, live stream, both stores, Lua scripts, cache, lockout
+cd web && npm run typecheck && npm test   # 27 tests: ledger, convoy and breakthrough maths, live-feed fallbacks + end to end against the real API (admin, player, table display)
 ```
 
 The end-to-end test runs `dotnet run`. Set `DOTNET=/path/to/dotnet` if `dotnet` on your PATH isn't .NET 10.
@@ -96,7 +108,7 @@ Vercel has no native .NET runtime, but it runs Docker images as functions. This 
 6. **Check** `https://<project>.vercel.app/api/health`. It should say `"storage":"upstash"`.
 7. **Use it:** run the game from `https://<project>.vercel.app/admin/` and share `https://<project>.vercel.app/` with the players (`/?game=<id>` opens a particular game).
 
-Limits to know about: Vercel scales the container to zero after 5 minutes without traffic, so the first page load after a break is slower; the players' 3-second polling keeps it awake during a game. Hobby projects are paused if they go over the free usage, which this app won't come close to. Because it's a beta, behaviour may change: if it gives you trouble, use option B with the same image.
+Limits to know about: Vercel scales the container to zero after 5 minutes without traffic, so the first page load after a break is slower; open screens keep it awake during a game. Vercel bills memory while a request is open, so live streams count as time the instance is in use. That is why screens close their stream when hidden or after an hour without changes. A weekly game night stays well inside the free allowance. Vercel's docs don't say whether the container runtime streams responses; if it buffers them, screens show "checking every few seconds" and keep working by polling. Hobby projects are paused if they go over the free usage, which this app won't come close to. Because it's a beta, behaviour may change: if it gives you trouble, use option B with the same image.
 
 From the command line instead of the dashboard: `npm i -g vercel`, then `cd dotnet-app`, `vercel link`, `vercel env add ADMIN_PASSWORD`, `vercel env add PORT`, `vercel deploy --prod`. The Upstash database still has to be connected in the dashboard.
 
@@ -118,7 +130,7 @@ Render runs the same Dockerfile and has a stable free tier. Free services sleep 
 
 - **Safe concurrent edits.** Revisions with ETags: a stale admin tab gets told the game changed, instead of overwriting it.
 - **Atomic turns.** A turn and the document now save in one write. The old app made two separate requests, so a failure between them left the ledger out of step.
-- **Cheaper polling.** Viewers get 304 when nothing changed, and the 1-second server cache stops a full table from multiplying Redis reads.
+- **Live updates.** Changes are pushed to every screen over a server-sent event stream instead of waiting for a poll (see [Live updates](#live-updates)). The fallback poll gets 304 when nothing changed, and the 1-second server cache stops a full table from multiplying Redis reads.
 - **Server-side checks.** Turn ids must match their records, and only the last turn can be undone.
 - **Lockout.** Repeated wrong admin passwords are locked out for 10 minutes.
 - **Saved draft.** The collect-income draft is kept in the browser, so a reload mid-turn doesn't lose it.

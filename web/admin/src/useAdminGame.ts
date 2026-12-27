@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AdminApi, applyTurn, isAuth, isConflict, normalize, publicApi, undoTurn, usePoll,
+  AdminApi, applyTurn, isAuth, isConflict, liveText, normalize, publicApi, undoTurn, useGameFeed,
   type Draft, type GameDoc, type GameState, type WriteResult,
 } from "@aa40/shared";
 
@@ -102,19 +102,18 @@ export function useAdminGame(api: AdminApi | null, gid: string | null, onAuthLos
     enqueue({ kind: "undo", id });
   };
 
-  // Poll for changes made elsewhere (a second admin device), but never while local changes are unsaved.
-  usePoll(async () => {
-    if (!gid || !api) return;
-    if (ref.current && ref.current.id !== gid) set(null);
-    if (busy.current || queue.current.length) return;
-    try {
-      const known = ref.current?.id === gid ? ref.current.rev : undefined;
-      const s = await publicApi.getGame(gid, known);
-      if (busy.current || queue.current.length) return;
-      if (s) set({ ...s, doc: normalize(s.doc) });
-      setSync((m) => (m.startsWith("Couldn't") || m.startsWith("The game") ? m : "Live."));
-    } catch (e) { setSync("Can't reach the server: " + (e as Error).message); }
-  }, 3000, [gid, api]);
+  // Changes made elsewhere (a second admin device) arrive on the live feed. They never replace local changes
+  // that haven't been saved yet, and an echo of this device's own save (same revision) is ignored.
+  useEffect(() => { if (ref.current && ref.current.id !== gid) set(null); }, [gid]);
+  const live = useGameFeed(api ? gid : null, () => (ref.current?.id === gid ? ref.current.rev : undefined), (s) => {
+    if (busy.current || queue.current.length || s.id !== gid) return;
+    if (ref.current?.id === s.id && s.rev <= ref.current.rev) return;
+    set({ ...s, doc: normalize(s.doc) });
+  });
+  useEffect(() => {
+    if (live.s === "connecting") return;
+    setSync((m) => (m.startsWith("Couldn't") || m.startsWith("The game") ? m : liveText(live)));
+  }, [live.s, live.detail]);
 
   /** True while writes are in flight; undo waits for them so it never races a turn that hasn't reached the server. */
   return { state, sync, setSync, saving, mutate, saveTurn, undo };

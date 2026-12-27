@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ECON, ECON_IDS, POWERS, TECH, fmt, techOf, type TechId } from "./rules";
-import type { EconId, GameDoc, PowerId, TurnRecord } from "./types";
+import { watchGame, type LiveStatus } from "./live";
+import type { EconId, GameDoc, GameState, PowerId, TurnRecord } from "./types";
 
 /** Re-render on an interval (for the running clock). */
 export function useNow(ms = 250) {
@@ -21,6 +22,36 @@ export function usePoll(fn: () => void | Promise<void>, ms: number, deps: unknow
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
+
+/**
+ * Keeps a screen's copy of a game current through the server's event stream (see live.ts).
+ * onState gets each newer copy; the returned status says whether updates are instant ("live") or polled.
+ */
+export function useGameFeed(gid: string | null, knownRev: () => number | undefined, onState: (s: GameState) => void) {
+  const [status, setStatus] = useState<{ s: LiveStatus; detail?: string }>({ s: "connecting" });
+  const rev = useRef(knownRev), apply = useRef(onState);
+  rev.current = knownRev; apply.current = onState;
+  useEffect(() => {
+    if (!gid) return;
+    setStatus({ s: "connecting" });
+    return watchGame(gid, {
+      knownRev: () => rev.current(),
+      onState: (st) => apply.current(st),
+      onStatus: (s, detail) => setStatus({ s, detail }),
+    });
+  }, [gid]);
+  return status;
+}
+
+/** One line for a status bar. */
+export const liveText = (st: { s: LiveStatus; detail?: string }) => ({
+  connecting: "Connecting…",
+  live: "Live: updates instantly",
+  polling: "Live: checking every few seconds (instant updates aren't getting through)",
+  idle: "Quiet for an hour: checking every 10 s",
+  offline: "Can't reach the server" + (st.detail ? ": " + st.detail : ""),
+  gone: "This game was deleted.",
+})[st.s];
 
 function useWidth<T extends Element>() {
   const ref = useRef<T>(null);

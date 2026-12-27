@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ConvoyLog, DEFAULT_SETTINGS, ECON, ECON_IDS, HistoryTable, IncomeChart, SHIPYARD_COSTS, TECH, TT, TechList, UNITS, elapsedMs, fmt,
-  hasTech, initOwn, limitSec, normalize, powerOfEcon, priceFor, publicApi, techOf, useNow, usePoll, POWERS,
+  hasTech, initOwn, limitSec, liveText, normalize, powerOfEcon, priceFor, publicApi, techOf, useGameFeed, useNow, POWERS,
   type EconId, type GameState, type GameSummary,
 } from "@aa40/shared";
 
@@ -13,7 +13,7 @@ export default function App() {
   const [games, setGames] = useState<GameSummary[]>([]);
   const [gid, setGid] = useState<string | null>(() => new URLSearchParams(location.search).get("game"));
   const [state, setState] = useState<GameState | null>(null);
-  const [sync, setSync] = useState("Loading…");
+  const [listMsg, setListMsg] = useState("");
   const [sel, setSel] = useState<EconId>("GER");
   const [tab, setTab] = useState<"plan" | "terr" | "hist" | "tech">("plan");
 
@@ -21,19 +21,12 @@ export default function App() {
     publicApi.listGames().then((list) => {
       setGames(list);
       setGid((cur) => (list.some((g) => g.id === cur) ? cur : list[0]?.id ?? null));
-      if (!list.length) setSync("No games yet.");
-    }).catch((e) => setSync("Can't load games: " + e.message));
+      if (!list.length) setListMsg("No games yet.");
+    }).catch((e) => setListMsg("Can't load games: " + e.message));
   }, []);
 
-  usePoll(async () => {
-    if (!gid) return;
-    try {
-      const known = state?.id === gid ? state.rev : undefined;
-      const next = await publicApi.getGame(gid, known);
-      if (next) { normalize(next.doc); setState(next); }
-      setSync("Live · updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
-    } catch (e) { setSync("Can't reach the game: " + (e as Error).message); }
-  }, 3000, [gid]);
+  const live = useGameFeed(gid, () => (state?.id === gid ? state.rev : undefined), (next) => { normalize(next.doc); setState(next); });
+  const sync = (!gid && listMsg) || (state || live.s !== "connecting" ? liveText(live) : "Loading…");
 
   const pick = (id: string) => { setGid(id); setState(null); history.replaceState(null, "", "?game=" + encodeURIComponent(id)); };
 

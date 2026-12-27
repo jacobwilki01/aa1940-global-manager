@@ -43,6 +43,7 @@ public static partial class GameEndpoints
         api.MapGet("/auth", () => Results.Ok(new { ok = true })).AddEndpointFilter(AdminAuth.Filter);
         api.MapGet("/games", async (IGameStore s, CancellationToken ct) => Results.Ok(await s.ListAsync(ct)));
         api.MapGet("/games/{id}", GetGame);
+        api.MapGet("/games/{id}/events", Events);
 
         var admin = api.MapGroup("").AddEndpointFilter(AdminAuth.Filter);
         admin.MapPost("/games", CreateGame);
@@ -66,6 +67,14 @@ public static partial class GameEndpoints
         return Results.Text(StateJson(id, snap), "application/json", Encoding.UTF8);
     }
 
+    private static async Task Events(string id, HttpContext ctx, IGameStore store, GameChanges changes, IConfiguration cfg,
+        IHostApplicationLifetime life, TimeProvider clock)
+    {
+        if (!GameIdRx().IsMatch(id)) { await Errors.Of(400, "Bad game id.").ExecuteAsync(ctx); return; }
+        var known = ctx.Request.Query["rev"].ToString() is { Length: > 0 } q ? q : ctx.Request.Headers["Last-Event-ID"].ToString();
+        await GameStream.Run(ctx, id, long.TryParse(known, out var k) ? k : null, store, changes, cfg, life, clock);
+    }
+
     private static async Task<IResult> CreateGame([FromBody] DocBody body, HttpContext ctx, IGameStore store, TimeProvider clock, CancellationToken ct)
     {
         var (doc, err) = ValidateDoc(body.Doc, clock);
@@ -79,22 +88,24 @@ public static partial class GameEndpoints
         return Errors.Of(409, "Couldn't pick a new game id. Try again.");
     }
 
-    private static async Task<IResult> SaveGame(string id, [FromBody] DocBody body, HttpContext ctx, IGameStore store, TimeProvider clock, CancellationToken ct)
+    private static async Task<IResult> SaveGame(string id, [FromBody] DocBody body, HttpContext ctx, IGameStore store, GameChanges changes, TimeProvider clock, CancellationToken ct)
     {
         if (!GameIdRx().IsMatch(id)) return Errors.Of(400, "Bad game id.");
         if (IfMatch(ctx) is not { } rev) return PreconditionRequired();
         var (doc, err) = ValidateDoc(body.Doc, clock);
         if (err != null) return err;
-        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.None()), ct));
+        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.None()), ct), changes);
     }
 
-    private static async Task<IResult> DeleteGame(string id, IGameStore store, CancellationToken ct)
+    private static async Task<IResult> DeleteGame(string id, IGameStore store, GameChanges changes, CancellationToken ct)
     {
         if (!GameIdRx().IsMatch(id)) return Errors.Of(400, "Bad game id.");
-        return await store.DeleteAsync(id, ct) ? Results.Ok(new { ok = true }) : Errors.Of(404, "No such game.");
+        if (!await store.DeleteAsync(id, ct)) return Errors.Of(404, "No such game.");
+        changes.Changed(id);
+        return Results.Ok(new { ok = true });
     }
 
-    private static async Task<IResult> SaveTurn(string id, string turnId, [FromBody] TurnBody body, HttpContext ctx, IGameStore store, TimeProvider clock, CancellationToken ct)
+    private static async Task<IResult> SaveTurn(string id, string turnId, [FromBody] TurnBody body, HttpContext ctx, IGameStore store, GameChanges changes, TimeProvider clock, CancellationToken ct)
     {
         if (!GameIdRx().IsMatch(id)) return Errors.Of(400, "Bad game id.");
         var m = TurnIdRx().Match(turnId);
@@ -107,10 +118,10 @@ public static partial class GameEndpoints
         if (turnJson.Length > MaxTurnBytes) return Errors.Of(413, "Turn record too large.");
         var (doc, err) = ValidateDoc(body.Doc, clock);
         if (err != null) return err;
-        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.Put(turnId, turnJson)), ct));
+        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.Put(turnId, turnJson)), ct), changes);
     }
 
-    private static async Task<IResult> Undo(string id, [FromBody] UndoBody body, HttpContext ctx, IGameStore store, TimeProvider clock, CancellationToken ct)
+    private static async Task<IResult> Undo(string id, [FromBody] UndoBody body, HttpContext ctx, IGameStore store, GameChanges changes, TimeProvider clock, CancellationToken ct)
     {
         if (!GameIdRx().IsMatch(id)) return Errors.Of(400, "Bad game id.");
         if (IfMatch(ctx) is not { } rev) return PreconditionRequired();
@@ -122,7 +133,7 @@ public static partial class GameEndpoints
         if (snap.Rev != rev) return Stale(ctx, snap.Rev);
         var last = snap.Turns.Keys.Order(StringComparer.Ordinal).LastOrDefault();
         if (last != body.TurnId) return Errors.Of(409, last == null ? "There are no saved turns to undo." : $"Only the last turn ({last}) can be undone.");
-        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.Delete(body.TurnId)), ct));
+        return Outcome(ctx, id, await store.WriteAsync(new GameWrite(id, rev, doc!.Json, doc.Name, doc.CreatedAt, new TurnChange.Delete(body.TurnId)), ct), changes);
     }
 
     // ---------------- helpers ----------------
@@ -173,6 +184,12 @@ public static partial class GameEndpoints
         return Results.Json(new { id, rev }, statusCode: status);
     }
 
+    private static IResult Outcome(HttpContext ctx, string id, WriteResult r, GameChanges changes)
+    {
+        if (r.Status == WriteStatus.Ok) changes.Changed(id);
+        return Outcome(ctx, id, r);
+    }
+
     private static IResult Outcome(HttpContext ctx, string id, WriteResult r) => r.Status switch
     {
         WriteStatus.Ok => Written(ctx, id, r.Rev),
@@ -191,7 +208,7 @@ public static partial class GameEndpoints
     }
 
     /// <summary>Compose {id, rev, doc, turns} from the stored raw JSON without re-parsing it.</summary>
-    private static string StateJson(string id, GameSnapshot snap)
+    internal static string StateJson(string id, GameSnapshot snap)
     {
         using var ms = new MemoryStream();
         using (var w = new Utf8JsonWriter(ms))

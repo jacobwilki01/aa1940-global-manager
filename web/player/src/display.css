@@ -26,3 +26,7 @@
 .disp.pen{animation:d-pulse 2s ease-in-out infinite}
 @keyframes d-pulse{50%{background:#3a1410}}
 @media (prefers-reduced-motion:reduce){.disp.pen{animation:none;background:#2a110e}}
+.d-live{position:absolute;left:1.2vw;top:2.6vh;width:1vh;height:1vh;border-radius:50%;background:#556}
+.d-live.live{background:#3fb37f}
+.d-live.polling,.d-live.idle{background:#f2c14e}
+.d-live.offline,.d-live.gone{background:#ff6b57}

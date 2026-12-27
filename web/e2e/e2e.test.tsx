@@ -162,6 +162,21 @@ describe("table display", () => {
     expect(screen.getByTestId("d-next").textContent).toBe("Japan");
     expect(screen.getByTestId("d-status").textContent).toBe("Waiting to start");
     expect(screen.getByTestId("d-time").textContent).toBe(fmt(limitSec(DEFAULT_SETTINGS, "USSR", 1)));
+
+    // The admin starts the turn: the display hears it on the live stream within a moment, far sooner than
+    // any poll would (the fallback poll runs every 3 s, and only after the stream has failed for 8 s).
+    await waitFor(() => expect(screen.getByTestId("d-live").className).toBe("d-live live"));
+    const [g] = await (await api("/api/games")).json();
+    const state = await (await api("/api/games/" + g.id)).json();
+    const doc = { ...state.doc, cur: { ...state.doc.cur, status: "run", startedAt: Date.now(), acc: 0 } };
+    const t0 = Date.now();
+    const put = await api("/api/games/" + g.id, {
+      method: "PUT", headers: { "Content-Type": "application/json", "X-Admin-Key": PASSWORD, "If-Match": `"${state.rev}"` },
+      body: JSON.stringify({ doc }),
+    });
+    expect(put.status).toBe(200);
+    await waitFor(() => expect(screen.getByTestId("d-status").textContent).not.toBe("Waiting to start"), { timeout: 1500, interval: 20 });
+    expect(Date.now() - t0).toBeLessThan(1500);
     cleanup();
   });
 });
